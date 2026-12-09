@@ -269,13 +269,28 @@ def test_config_aggregator_does_not_overclaim_member_recording():
     assert "AWS Config can only collect security configuration data from accounts that have recording enabled." in readme
 
 
-def test_provider_constraints_are_minor_series_bounded():
-    terraform_files = list(ROOT.rglob("*.tf"))
-    combined = "\n".join(path.read_text() for path in terraform_files)
-    assert 'version = "~> 5.65"' not in combined
-    assert 'version = "~> 2.4"' not in combined
-    assert 'version = "~> 4.0"' not in combined
-    assert 'version = "~> 5.65.0"' in combined
+def test_provider_versions_are_pinned_and_locked():
+    versions = {"aws": "5.65.0", "archive": "2.4.2", "tls": "4.0.6"}
+    declarations = []
+    for path in ROOT.rglob("*.tf"):
+        content = path.read_text()
+        for provider, version in re.findall(
+            r'source\s*=\s*"hashicorp/(aws|archive|tls)"\s*,?\s*version\s*=\s*"([^"]+)"',
+            content,
+        ):
+            declarations.append((path, provider))
+            assert version == versions[provider], path
+            lock = (path.parent / ".terraform.lock.hcl").read_text()
+            entry = re.search(
+                rf'provider "registry\.terraform\.io/hashicorp/{provider}"\s*\{{([^}}]+)\}}',
+                lock,
+            )
+            assert entry is not None, path
+            assert re.search(rf'version\s*=\s*"{re.escape(version)}"', entry.group(1)), path
+            assert '"zh:' in entry.group(1), path
+            assert '"h1:' in entry.group(1), path
+    assert {provider for _, provider in declarations} == set(versions)
+    assert len({path.parent for path, _ in declarations}) == 11
 
 
 def test_workload_vpcs_neutralize_default_security_groups():
