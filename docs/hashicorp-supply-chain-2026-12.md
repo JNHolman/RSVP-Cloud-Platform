@@ -1,21 +1,12 @@
-# HashiCorp supply-chain precaution (HCSEC-2026-64)
+# Terraform dependency freeze
 
-## Freeze baseline
+Keep Terraform 1.6.6 and the provider versions from the [November 11 CI run](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/runs/42986932601): AWS 5.65.0, Archive 2.4.2, TLS 4.0.6.
 
-The successful [November 11, 2026 CI run](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/runs/42986932601) selected AWS 5.65.0, Archive 2.4.2, TLS 4.0.6, using Terraform CLI 1.6.6. Keep those versions; no provider upgrade is intended.
+Use `terraform init -lockfile=readonly` in CI and locally. Do not run `init -upgrade` during the freeze.
 
-The 11 provider-using roots now have exact constraints and candidate checksum lock files. The standalone SCP module has no external providers. CI uses read-only lockfile initialization and requires a nonempty lock for each provider-using root.
+## Checksums
 
-## Checksum provenance and review gate
+- AWS and TLS ZIP digests match the official release manifests. Linux amd64 and macOS amd64/arm64 content hashes were calculated from ZIPs after verifying their SHA-256 digests in the [isolated verification run](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/runs/48319031992). No provider binaries were executed in that job. Independent pre-incident AWS/TLS checksums have not been recovered.
+- Archive hashes are from the [April 2024 lock file example](https://discuss.hashicorp.com/t/trying-to-run-terraform-validate-with-tf-plugin-cache-dir-set/64632).
 
-- AWS 5.65.0: https://releases.hashicorp.com/terraform-provider-aws/5.65.0/terraform-provider-aws_5.65.0_SHA256SUMS (cached before December 5 by the lookup source).
-- Archive 2.4.2: historical April 2024 lock-file example at https://discuss.hashicorp.com/t/trying-to-run-terraform-validate-with-tf-plugin-cache-dir-set/64632 ; official manifest retrieval was unavailable.
-- TLS 4.0.6: https://releases.hashicorp.com/terraform-provider-tls/4.0.6/terraform-provider-tls_4.0.6_SHA256SUMS (retrieved after incident; independently corroborate against a known-good pre-incident lock or package before merging).
-
-These are candidate ZIP hashes, not independently verified package signatures. The editing environment cannot run Terraform or download providers. Before merging, compare the entries to known-good local lock files or pre-incident package artifacts; validate all roots with `terraform init -backend=false -input=false -lockfile=readonly` and `terraform validate` in an isolated runner without cloud credentials. Do not replace trusted pre-incident hashes with newly generated hashes solely to make CI pass. Do not deploy until the review and checks succeed.
-
-## Operational controls
-
-Use Terraform CLI 1.6.6 and `terraform init -lockfile=readonly` for local runs, never `init -upgrade` during this freeze. Existing OIDC ECS image deployment workflows are unchanged. Review AWS CloudTrail and local runs for suspicious activity. Resume dependency updates only after vendor clearance and independent review.
-
-Vendor advisory: https://discuss.hashicorp.com/t/78844
+[HashiCorp advisory](https://discuss.hashicorp.com/t/78844)
