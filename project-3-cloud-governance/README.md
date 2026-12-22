@@ -128,8 +128,10 @@ If I were deploying this for an organization rather than validating it as a port
 
 For AI, the live P3-to-P1 result proves a narrower but valuable behavior: the handler recorded both the model's recommendation and the enforced policy decision, then delivered a test notification. That is a sensible place to use AI in an operational workflow—summarize the uncertainty, keep deterministic boundaries, and leave investigation with the security team.
 
-## How this closes the platform story
+## Where this led next
 
-Cloud Foundation showed what I needed to operate and recover. ECS & CI/CD showed how to change it safely. Governance adds the separation of duties and security decisions around those same kinds of systems. Together, they're about more than getting AWS resources running: they're about building something a team can understand, control and trust.
+Cloud Foundation showed what I needed to operate and recover. ECS & CI/CD showed how to change it safely. Governance adds the separation of duties and security decisions around those same kinds of systems. Together, those AWS projects are about more than getting resources running: they're about building something a team can understand, control and trust.
+
+That left another set of questions about operating the container platform itself: how desired state is reconciled, which workloads can communicate, how to observe the service and how to recover after a node fails. I explored those questions using the same reservation application in [Project 4 — Kubernetes Platform Engineering](../project-4-kubernetes-platform/README.md).
 
 [Return to RSVP Cloud Platform](../README.md)
