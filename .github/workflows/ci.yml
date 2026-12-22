@@ -16,11 +16,130 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:
+  scope:
+    name: Classify changed files
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.paths.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Identify documentation-only changes
+        id: paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          docs_only=false
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]] &&
+             git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null &&
+             git merge-base --is-ancestor "$BASE_SHA" HEAD &&
+             git diff --quiet --no-renames "$BASE_SHA" HEAD -- . \
+               ':(exclude)README.md' \
+               ':(exclude,glob)project-*/README.md' \
+               ':(exclude,glob)project-*/evidence/*.md' \
+               ':(exclude)shared/checkov-review.md'; then
+            docs_only=true
+          fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+
+  documentation:
+    name: Documentation checks
+    needs: scope
+    if: needs.scope.outputs.docs_only == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Validate Markdown links and documentation contracts
+        run: |
+          python3 - <<'PY'
+          import re
+          import subprocess
+          from pathlib import Path
+          from runpy import run_path
+          from urllib.parse import unquote, urlsplit
+
+          root = Path.cwd()
+          tracked = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")
+          paths = [Path(p) for p in tracked if p.endswith(".md")]
+          errors = []
+          for path in paths:
+              if path.is_symlink() or not path.is_file():
+                  errors.append(f"{path}: expected a regular Markdown file")
+                  continue
+              content = re.sub(r'(?ms)^ {0,3}([~\x60]{3,})[^\n]*\n.*?^ {0,3}\1[ \t]*$', '', path.read_text())
+              for match in re.finditer(r'!?\[[^\]\n]*\]\(([^)\s]+)\)', content):
+                  target = urlsplit(match.group(1))
+                  if target.scheme or target.netloc:
+                      continue
+                  destination = (root / unquote(target.path).lstrip("/")) if target.path.startswith("/") else (
+                      path.parent / unquote(target.path) if target.path else path
+                  )
+                  resolved = destination.resolve()
+                  if not resolved.is_relative_to(root) or not resolved.exists():
+                      errors.append(f"{path}: broken local link {match.group(1)}")
+                  elif target.fragment and destination.suffix == ".md":
+                      slugs = set()
+                      for heading in re.findall(r"(?m)^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$", destination.read_text()):
+                          slug = re.sub(r"[^\w -]", "", heading.lower()).replace(" ", "-")
+                          candidate = slug
+                          index = 1
+                          while candidate in slugs:
+                              candidate = f"{slug}-{index}"
+                              index += 1
+                          slugs.add(candidate)
+                      if unquote(target.fragment) not in slugs:
+                          errors.append(f"{path}: broken Markdown anchor {match.group(1)}")
+          if errors:
+              raise SystemExit("\n".join(errors))
+
+          # Reuse the existing static documentation contracts without importing
+          # the application, installing dependencies or running the test suite.
+          contracts = {
+              "shared/tests/test_enterprise_contracts.py": (
+                  "test_recovery_keys_remain_protected_after_lab_teardown",
+                  "test_prod_deployment_documents_github_environment_protections",
+              ),
+              "shared/tests/test_infra_contracts.py": (
+                  "test_project3_documents_ou_placement_requirement",
+                  "test_config_aggregator_does_not_overclaim_member_recording",
+                  "test_rds_recovery_keys_and_backup_encryption_are_preserved",
+                  "test_ecs_task_definition_ownership_handoff_is_explicit",
+              ),
+          }
+          for source, names in contracts.items():
+              checks = run_path(source)
+              for name in names:
+                  checks[name]()
+          print(f"Validated {len(paths)} Markdown documents and six documentation contracts.")
+          PY
+      - name: Preserve production release validation
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.before }}
+        run: |
+          # The deploy workflows require successful CI for the exact main SHA.
+          # A docs-only push may inherit a successful result only when its
+          # unchanged executable baseline already passed main-push CI.
+          conclusion=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f branch=main -f event=push -f head_sha="$BASE_SHA" -F per_page=1 \
+            --jq '.workflow_runs[0].conclusion')
+          if [[ "$conclusion" != success ]]; then
+            echo "::error::Previous main revision must pass CI before this documentation-only revision can authorize a production release."
+            exit 1
+          fi
+
   project3-offline:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -37,7 +156,8 @@ jobs:
 
   terraform:
     name: Terraform quality gates
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.run_terraform == true)
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true' && (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.run_terraform == true))
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -155,6 +275,8 @@ jobs:
             -c 'tflint --init && tflint --recursive'
 
   python:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     name: Python tests and dependency audit
     runs-on: ubuntu-latest
     steps:
@@ -192,6 +314,8 @@ jobs:
         run: pip-audit -r project-2-ecs-cicd/app/requirements.txt
 
   iac-security:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     name: IaC security scan (advisory)
     runs-on: ubuntu-latest
     steps:
@@ -206,6 +330,8 @@ jobs:
           soft_fail: true
 
   container:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     name: Container build and vulnerability scan
     runs-on: ubuntu-latest
     steps:

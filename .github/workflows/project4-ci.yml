@@ -3,10 +3,10 @@ on:
   workflow_dispatch:
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/project4-ci.yml', 'project-4-kubernetes-platform/**', 'project-2-ecs-cicd/app/**']
+    paths: ['.github/workflows/project4-ci.yml', 'project-4-kubernetes-platform/**', 'project-2-ecs-cicd/app/**', '!project-4-kubernetes-platform/README.md', '!project-4-kubernetes-platform/evidence/*.md']
   push:
     branches: [project4-phase-6]
-    paths: ['.github/workflows/project4-ci.yml', 'project-4-kubernetes-platform/**']
+    paths: ['.github/workflows/project4-ci.yml', 'project-4-kubernetes-platform/**', '!project-4-kubernetes-platform/README.md', '!project-4-kubernetes-platform/evidence/*.md']
 permissions:
   contents: read
 concurrency:
