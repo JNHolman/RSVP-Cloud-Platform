@@ -15,7 +15,6 @@ jobs:
     env:
       AWS_EC2_METADATA_DISABLED: 'true'
       CLUSTER_NAME: rsvp-p4-${{ github.run_id }}-${{ github.run_attempt }}
-      EVIDENCE: ${{ runner.temp }}/project4-preflight
       PROJECT: project-4-kubernetes-platform
       PYTHON_BASE: python:3.12.15-slim-trixie@sha256:a0f57064cbdcd6285fa45f51237ab0b35ea8ebaed06a1f5973e89e19dfb86704
       NODE_IMAGE: kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
@@ -28,6 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/project4-preflight" "$RUNNER_TEMP/project4-tools"
+          echo "EVIDENCE=$RUNNER_TEMP/project4-preflight" >> "$GITHUB_ENV"
           evidence="$RUNNER_TEMP/project4-preflight/preflight.txt"
           exec > >(tee -a "$evidence") 2>&1
           printf 'commit=%s\nrun_id=%s\nrunner_image=%s\nrunner_version=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
