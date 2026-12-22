@@ -13,3 +13,7 @@ The corrected run [51083654796](https://github.com/JNHolman/RSVP-Cloud-Platform/
 ## Independently approved Phase 3
 
 Run [51095972324](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/runs/51095972324) validated commit `7487a1b5c4f383eb8540a9999722181f83518a6b`. Its original artifact ID was `17564001419` (68,494 bytes, SHA-256 `4a2b8524cd587d4558f5e746d98702ceb04dd453d650871723ed6c0204d7096e`). The original ZIP, outer hash and exact embedded manifest are archived byte-for-byte in Git; all 109 internal checksums were verified against the supplied manifest and original GitHub artifact digest. Verify all three historical archives on every Phase 4 run. This is historical evidence, not proof of Phase 4 acceptance.
+
+### Phase 4 — independently approved
+
+Run 51104677825, candidate 027ee198f74e802859de7a9834ede5fc2ced94e9, artifact 17567402420. The exact original ZIP, outer checksum and all 148 member checksums are permanently archived as `phase4-validated-51104677825.zip`, `.zip.sha256` and `.SHA256SUMS`. Independent audit PASS: 4 allowed and 6 denied connections, 83 exact Hubble records, 203 regression/assertion tests, recovered and healthy GitOps and teardown. DNS was verified functionally rather than via a separate Hubble DNS denial test; workload namespace isolation only.

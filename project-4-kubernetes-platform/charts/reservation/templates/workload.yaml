@@ -1,4 +1,6 @@
-{{- if not (regexMatch "^rsvp-project4:[a-f0-9]{40}$" .Values.image) }}{{ fail "image must be the locally built commit-tagged Project 4 image" }}{{ end -}}
+{{- $pattern := "^rsvp-project4:[a-f0-9]{40}$" -}}
+{{- if .Values.telemetry.enabled }}{{ $pattern = "^rsvp-project4-observability:[a-f0-9]{40}$" }}{{ end -}}
+{{- if not (regexMatch $pattern .Values.image) }}{{ fail "image must be the locally built commit-tagged Project 4 image" }}{{ end -}}
 {{- if not (regexMatch "^[a-f0-9]{40}$" .Values.version) }}{{ fail "version must be a full Git commit SHA" }}{{ end -}}
 {{- if or (le (.Values.uid | int) 0) (le (.Values.gid | int) 0) }}{{ fail "nonzero numeric UID and GID required" }}{{ end -}}
 apiVersion: apps/v1
@@ -10,6 +12,13 @@ metadata:
     app.kubernetes.io/instance: {{ .Release.Name }}
 spec:
   replicas: {{ .Values.replicas }}
+  {{- if .Values.telemetry.enabled }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: reservation
@@ -39,10 +48,19 @@ spec:
         - name: app
           image: {{ .Values.image | quote }}
           imagePullPolicy: Never
+          {{- if .Values.telemetry.enabled }}
+          command: ["gunicorn", "telemetry:app", "-b", "0.0.0.0:8080", "--workers", "1", "--access-logfile", "-", "--error-logfile", "-"]
+          {{- end }}
           ports:
             - name: http
               containerPort: 8080
           env:
+            {{- if .Values.telemetry.enabled }}
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- end }}
             - name: APP_VERSION
               value: {{ .Values.version | quote }}
             - name: ENV_NAME

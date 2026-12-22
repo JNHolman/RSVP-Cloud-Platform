@@ -4,3 +4,5 @@ version: ""
 uid: 0
 gid: 0
 fixturePath: /app/demo.sqlite
+telemetry:
+  enabled: false

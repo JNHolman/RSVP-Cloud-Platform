@@ -8,7 +8,7 @@ trap 'echo "Teardown failure at line $LINENO" >&2' ERR
 # Quiesce only workloads and node services in this run's private cluster.
 if [[ -f "$KUBECONFIG" ]] && [[ "$(kubectl config current-context 2>/dev/null)" == "kind-$CLUSTER_NAME" ]]; then
   kubectl -n argocd scale statefulset argocd-application-controller --replicas=0 >/dev/null 2>&1 || true
-  kubectl delete namespace argocd rsvp-gitops rsvp-lab rsvp-policy-probes cilium-test-1 --ignore-not-found --wait=true --timeout=60s || echo "Workload cleanup did not complete; proceeding with node cleanup"
+  kubectl delete namespace rsvp-observability argocd rsvp-gitops rsvp-lab rsvp-policy-probes cilium-test-1 --ignore-not-found --wait=true --timeout=60s || echo "Workload cleanup did not complete; proceeding with node cleanup"
   kubectl -n kube-system delete daemonset cilium --ignore-not-found --wait=true --timeout=60s || echo "Cilium shutdown did not complete; proceeding with node cleanup"
 fi
 # Remove only the run-labelled private Git daemon before deleting kind.

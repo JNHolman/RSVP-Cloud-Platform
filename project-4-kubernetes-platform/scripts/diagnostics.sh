@@ -31,7 +31,7 @@ collect() {
 # API-controlled reasons can be arbitrary strings: retain only short reason tokens.
 reason='def token: if type == "string" and test("^[A-Za-z0-9_:-]{1,80}$") then . else null end;'
 collect nodes.json "$reason"'[.items[] | {name:.metadata.name,conditions:[.status.conditions[]? | {type,status,reason:(.reason|token)}]}]' get nodes
-for ns in rsvp-lab kube-system cilium-test-1 argocd rsvp-gitops rsvp-policy-probes; do
+for ns in rsvp-lab kube-system cilium-test-1 argocd rsvp-gitops rsvp-policy-probes rsvp-observability; do
   collect "$ns-pods.json" "$reason"'[.items[] | {name:.metadata.name,namespace:.metadata.namespace,node:.spec.nodeName,phase:.status.phase,podIP:.status.podIP,
     conditions:[.status.conditions[]? | {type,status,reason:(.reason|token)}],
     containers:[.status.containerStatuses[]? | {name,ready,started,restartCount,imageID,state:((.state // {})|keys),waitingReason:(.state.waiting.reason|token),terminationReason:(.state.terminated.reason|token),exitCode:.state.terminated.exitCode}]}]' -n "$ns" get pods

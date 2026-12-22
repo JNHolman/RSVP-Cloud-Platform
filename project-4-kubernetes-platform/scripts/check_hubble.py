@@ -22,7 +22,7 @@ def matching_flows(records, probe):
             and ips.get("source") == probe["source_ip"]
             and ips.get("destination") == probe["target_ip"]
             and tcp.get("source_port") == probe["source_port"]
-            and tcp.get("destination_port") == probe["target_port"] == 8080
+            and tcp.get("destination_port") == probe["target_port"]
             and flow.get("time") and flow.get("node_name")
         ):
             continue

@@ -74,3 +74,12 @@ def test_no_flow_never_passes():
 def test_mismatched_probe_outcome_never_passes():
     with pytest.raises(ValueError):
         matching_flows([record()], {**PROBE, "outcome": "connected"})
+
+
+def test_exact_telemetry_port_required():
+    r = record()
+    probe = {**PROBE, "target_port": 4318}
+    with pytest.raises(ValueError):
+        matching_flows([r], probe)
+    r["flow"]["l4"]["TCP"]["destination_port"] = 4318
+    assert matching_flows([r], probe)[0]["TCP"]["destination_port"] == 4318

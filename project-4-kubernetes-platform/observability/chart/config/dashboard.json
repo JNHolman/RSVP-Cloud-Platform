@@ -1,0 +1,107 @@
+{
+  "uid": "rsvp-sli",
+  "title": "RSVP Reservation Service",
+  "schemaVersion": 41,
+  "version": 1,
+  "editable": false,
+  "refresh": "5s",
+  "time": {
+    "from": "now-5m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Reservation requests / second",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "rsvp-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(rsvp_http_requests_total[30s]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "rsvp-prom"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "Reservation server errors / second",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "rsvp-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(rsvp_http_requests_total{http_status_code=~\"5..\"}[30s])) or vector(0)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "rsvp-prom"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "Reservation p95 latency",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 16
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "rsvp-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(rsvp_http_request_duration_seconds_bucket[30s])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "rsvp-prom"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    }
+  ]
+}
