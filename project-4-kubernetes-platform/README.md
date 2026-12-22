@@ -32,7 +32,7 @@ The monitoring namespace also uses default deny: scoped OTLP HTTP to the Collect
 
 ## Reproduce and inspect
 
-The [Project 4 workflow](../.github/workflows/project4-ci.yml) runs on the GitHub-hosted Linux runner. It is triggered by changes on the validated development branch; after integration into main, select **Actions → Project 4 — isolated Kubernetes lab → Run workflow** for an explicit replay. The workflow rejects other refs and runs without cloud credentials or production access.
+The [Project 4 workflow](../.github/workflows/project4-ci.yml) runs on the GitHub-hosted Linux runner. It runs for changes to the lab, application or workflow in same-repository pull requests targeting main, and for changes on the original validated development branch. For an explicit replay from main, select **Actions → Project 4 — isolated Kubernetes lab → Run workflow**. Pull-request runs validate the generated merge commit without merging the PR. Fork PRs and other refs are excluded; the workflow runs without cloud credentials or production access.
 
 The runner checks CPU, memory, storage, cgroup v2, BPF and CIDR overlap before creating the cluster. Tools, charts and images are pinned; application and regression inventories must match their locks. A temporary Dockerfile builds the original Project 2 source unchanged. The telemetry derivative uses hash-locked Python wheels, and both Python and OS inventories are verified. Base application version locks are not a hermetic binary supply chain: PyPI wheel hashes and an immutable Debian snapshot are not pinned. The build fails if a required version or inventory changes.
 

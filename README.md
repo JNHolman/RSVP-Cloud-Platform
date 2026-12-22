@@ -10,16 +10,16 @@ The business eventually moved to a lighter serverless architecture. I kept the o
 
 | Engineering exercise | Measured result | Evidence |
 |---|---|---|
-| Private cross-VPC application connectivity | EC2 and ECS read the same three test database records | [AWS integration](project-1-cloud-foundation/evidence/2026-11-08.md) |
+| Private cross-VPC application connectivity | EC2 and ECS read the same three test database records | [Live cross-VPC reads](project-2-ecs-cicd/README.md#crossing-the-network-boundary) |
 | Wrong-version ECS release | Previous release verified in **3m 23s** | [Release recovery](project-2-ecs-cicd/README.md#live-integrated-release-on-november-8) |
 | Unhealthy ECS release | Previous working revision restored in **13m 47s** | [Circuit breaker](project-2-ecs-cicd/README.md#two-ways-to-reject-a-release) |
 | Encrypted RDS restore | Expected test row read in **10m 02s** | [Recovery evidence](project-1-cloud-foundation/README.md#recovery-evidence) |
 | ECS scale-out | **2 → 3 tasks** during 1,625 requests | [Scaling evidence](project-2-ecs-cicd/evidence/live-scaling.json) |
-| AI incident analysis | **77** log entries analyzed; encrypted report and test notification | [Incident receipt](project-1-cloud-foundation/evidence/live-incident.json) |
+| AI incident analysis | **77** log entries collected; model analyzed bounded aggregate signals; encrypted report and test notification | [Incident receipt](project-1-cloud-foundation/evidence/live-incident.json) |
 | AI security triage | Model suggested P3; policy enforced **P1** | [AWS exercise](project-3-cloud-governance/evidence/aws-incident-exercise.json) |
 | Kubernetes network security | **5 allowed / 8 denied** paths; **106** correlated Hubble records | [Audited evidence](project-4-kubernetes-platform/evidence/README.md) |
 | Kubernetes pod replacement / Git revert / worker rescheduling | **3.34s / 8.21s / 61.50s** | [Resilience run](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/runs/51139193517) |
-| Kubernetes regression and cleanup | **228 tests**, **201 evidence checksums** verified; teardown passed | [Audited Phase 6](project-4-kubernetes-platform/README.md#results) |
+| Kubernetes regression and cleanup | **228 repository and lab tests**, **201 evidence checksums** verified; teardown passed | [Audited Phase 6](project-4-kubernetes-platform/README.md#results) |
 
 AWS results came from short-lived, controlled AWS exercises. Kubernetes results came from an isolated three-node kind cluster, independently audited at the exact Phase 6 commit. These durations have different measurement boundaries; they are not interchangeable recovery-time guarantees. Seven of 19 worker-failure requests timed out.
 
@@ -65,7 +65,7 @@ The ECS and EC2 applications share a private RDS database using scoped access; t
 
 - **Cloud networking and security:** separate application VPCs, bidirectional peering routes, scoped security groups and private database access. Verify actual data reads, not just route reachability.
 - **Controlled delivery:** GitHub Actions uses short-lived AWS credentials through OIDC. Release checks verify the exact Git revision and expected database response; failed deployments roll back and verify the previous release.
-- **AI-assisted operations:** bounded evidence, redaction, validated model responses, durable incident replay and predictable fallback. A fixed severity policy overrides AI recommendations; the model cannot remediate infrastructure.
+- **AI-assisted operations:** allowlisted model inputs, credential redaction, sanitized error categories, validated model responses, durable incident replay and predictable fallback. A fixed severity policy overrides AI recommendations; the model cannot remediate infrastructure.
 - **Kubernetes operations:** two reservation replicas, distinct readiness and liveness probes, real Git commit/revert reconciliation, namespace ingress and egress default-deny policies, explicit allowed paths and exact Hubble verdicts.
 - **Observability and resilience:** correlated traces, request rate/errors/latency, alert firing and clearing, collector outage testing, pod replacement and worker-loss recovery. Every run collects allowlisted evidence and verifies teardown.
 
@@ -73,13 +73,13 @@ The ECS and EC2 applications share a private RDS database using scoped access; t
 
 Start with each project's README for prerequisites, commands and evidence. The AWS exercises incur costs if infrastructure is applied; do not apply the Terraform against the production business account.
 
-- **CI:** [repository quality gates](.github/workflows/ci.yml) run Python tests, Ruff, dependency audit, Terraform format/validate, TFLint, policy tests, container smoke tests and a Trivy scan. [Checkov](shared/checkov-review.md) is advisory.
-- **Kubernetes:** [Project 4 workflow](.github/workflows/project4-ci.yml) supports a manual replay from `main` on a GitHub-hosted Linux runner. It uses pinned versions, verifies dependency inventories, requires runner isolation and automatically removes the cluster, node containers, Git daemon and temporary kubeconfig.
+- **CI:** [repository quality gates](.github/workflows/ci.yml) run Python tests, Ruff, dependency audit, Terraform format/validate, TFLint, policy tests, container smoke tests and a Trivy scan. [Checkov](shared/checkov-review.md) is advisory: the reviewed baseline contains 38 outstanding check/resource findings, not zero. Trivy excludes unfixed findings; a passing scan is not a vulnerability-free claim.
+- **Kubernetes:** [Project 4 workflow](.github/workflows/project4-ci.yml) runs on same-repository PRs targeting `main` that change the lab, its application or workflow, and supports manual replay from `main` on a GitHub-hosted Linux runner. It uses pinned versions, verifies dependency inventories, requires runner isolation and automatically removes the cluster, node containers, Git daemon and temporary kubeconfig.
 - **Evidence:** [AWS incident and recovery](project-1-cloud-foundation/evidence/2026-11-08.md), [ECS delivery](project-2-ecs-cicd/evidence/2026-11-08.md), [security alert lifecycle](project-3-cloud-governance/evidence/live-finding-lifecycle.json) and [Kubernetes archive index](project-4-kubernetes-platform/evidence/README.md). Measurements are tied to the original exercise or exact audited commit.
 
 ## Engineering boundaries
 
-- The AWS lab is not a continuously running enterprise production environment. The test alarm was manually triggered; the AI analysis did not establish the original startup root cause.
+- The AWS lab is not a continuously running enterprise production environment. The test alarm was manually triggered; the AI analysis did not establish the original startup root cause. Log redaction is best-effort, not a general data-loss-prevention system; raw logs are not passed to the model and fallback error records retain categories rather than exception messages.
 - The RDS failover operation took 19.85 seconds; that is not end-to-end client recovery. Restored data was verified, but application cutover was not tested.
 - The newer database-aware release checks were exercised with simulated workflow responses; scale-in was not observed. The six-account governance design was validated offline, not deployed across an organization.
 - Kubernetes runs on one runner VM. It demonstrates workload namespace isolation and recovery, not EKS, multi-host high availability, whole-cluster authorization or zero downtime. The application version locks do not constitute a fully hermetic binary supply chain.

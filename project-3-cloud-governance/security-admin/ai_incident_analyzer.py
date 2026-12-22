@@ -5,7 +5,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 import boto3
-from ai_boundary import extract_first_output_text, read_api_key, redact_text
+from ai_boundary import extract_first_output_text, read_api_key, safe_error
 from incident_replay import process
 
 TABLE = os.environ["INCIDENT_TABLE"]
@@ -150,7 +150,7 @@ def _fallback(evidence, error):
         "recommended_checks": ["Review the full Security Hub finding and linked AWS resource evidence."],
         "evidence_used": ["Sanitized Security Hub finding metadata"],
         "confidence": "low",
-        "analysis_error": redact_text(str(error))[:300],
+        "analysis_error": safe_error(error),
     }
 
 

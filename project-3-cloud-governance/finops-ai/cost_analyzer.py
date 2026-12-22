@@ -4,7 +4,7 @@ import urllib.request
 from datetime import date, datetime, timedelta, timezone
 
 import boto3
-from ai_boundary import extract_first_output_text, read_api_key, redact_text
+from ai_boundary import extract_first_output_text, read_api_key, safe_error
 
 TABLE = os.environ["COST_TABLE"]
 SECRET_ARN = os.environ["OPENAI_SECRET_ARN"]
@@ -117,7 +117,7 @@ def _fallback(data, reason):
         "anomalies": [],
         "recommendations": recommendations,
         "confidence": "low",
-        "fallback_reason": redact_text(reason)[:200],
+        "fallback_reason": safe_error(reason),
     }
 
 

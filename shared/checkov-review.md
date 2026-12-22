@@ -15,3 +15,8 @@ The reviewed [CI run](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/ru
 | Enterprise design limitation | 1 | CKV2_AWS_10. The organization trail specifies encrypted S3 delivery and log-file validation. It has no CloudWatch Logs delivery or trail-based metric alerts. This leaves a detection-latency gap for management events. The single-account EventBridge sample exercises downstream triage only. |
 
 Of the original 42 findings, **4 were corrected, 28 accepted (including the enterprise monitoring limitation), and 10 attributed to static-analysis limitations**. The image scan is separate; two HIGH glibc findings remained on the rebuilt candidate. [Image scan evidence](../project-2-ecs-cicd/evidence/2026-11-08.md#post-demo-image-remediation)
+
+
+## Cleanup review baseline
+
+The [post-Phase 6 main scan](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/runs/51147868617) and [first cleanup PR scan](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/runs/51154657394) both reported **894 passed, 38 failed and 15 skipped**. Comparing the failed check ID/resource pairs found no additions or removals. The 38 remaining findings are covered by the dispositions above; the lab accepts 28 and attributes 10 to static-analysis limitations. This does not claim all controls are implemented or all risks eliminated. Lambda code signing and organization-trail detection latency remain explicit enterprise limitations; no additional suppression is justified merely to make the scan green.

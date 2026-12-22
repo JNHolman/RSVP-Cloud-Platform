@@ -7,7 +7,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 import boto3
-from ai_boundary import read_api_key, redact_text
+from ai_boundary import read_api_key, redact_text, safe_error
 from incident_replay import process
 
 LOG_GROUP_NAME = os.environ["LOG_GROUP_NAME"]
@@ -209,7 +209,7 @@ def _investigate(event, alarm_name, state, reason, event_fingerprint):
         # Alarm context is still useful if CloudWatch Logs is temporarily unavailable.
         # Keep the workflow alive and make the missing evidence explicit.
         logs = []
-        log_collection_error = redact_text(str(exc))[:300]
+        log_collection_error = f"CloudWatch Logs unavailable ({safe_error(exc)})"
         _metric("LogCollectionFailure")
 
     evidence = {
@@ -232,7 +232,7 @@ def _investigate(event, alarm_name, state, reason, event_fingerprint):
     except Exception as exc:
         # AI is advisory. Secrets Manager, network, model, or schema failures must
         # degrade to deterministic evidence rather than drop the incident record.
-        analysis = _fallback(redact_text(str(exc)), evidence)
+        analysis = _fallback(safe_error(exc), evidence)
         analysis_status = "fallback"
         _metric("AnalysisFallback")
 

@@ -72,6 +72,78 @@ jobs:
       - name: Terraform validate
         working-directory: ${{ matrix.directory }}
         run: terraform validate
+      - name: Verify generated AI Lambda archive (local archive provider only)
+        if: >-
+          matrix.directory == 'project-1-cloud-foundation/terraform' ||
+          matrix.directory == 'project-3-cloud-governance/security-admin' ||
+          matrix.directory == 'project-3-cloud-governance/finops-ai'
+        env:
+          PACKAGE_DIRECTORY: ${{ matrix.directory }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, shutil, subprocess, tempfile, zipfile
+          from pathlib import Path
+
+          cases = {
+              "project-1-cloud-foundation/terraform": ("ai-logs.tf", "ai_lambda_zip", "ai_log_summarizer.py", True),
+              "project-3-cloud-governance/security-admin": ("ai-operations.tf", "ai_incident", "ai_incident_analyzer.py", True),
+              "project-3-cloud-governance/finops-ai": ("main.tf", "cost_analyzer", "cost_analyzer.py", False),
+          }
+          root = Path.cwd()
+          relative = os.environ["PACKAGE_DIRECTORY"]
+          source = root / relative
+          tf_file, resource, handler, replay = cases[relative]
+          helper = root / "shared/incident-runtime"
+          expected = {handler: source / handler, "ai_boundary.py": helper / "ai_boundary.py"}
+          if replay:
+              expected["incident_replay.py"] = helper / "incident_replay.py"
+
+          archive_block = re.search(
+              rf'^data "archive_file" "{re.escape(resource)}" \{{.*?^\}}',
+              (source / tf_file).read_text(), re.M | re.S,
+          ).group()
+          lock_block = re.search(
+              r'^provider "registry.terraform.io/hashicorp/archive" \{.*?^\}',
+              (source / ".terraform.lock.hcl").read_text(), re.M | re.S,
+          ).group()
+          version = re.search(r'version\s*=\s*"([^"]+)"', lock_block).group(1)
+
+          # The scratch config contains only the exact archive data block and
+          # locked archive provider. It cannot plan any AWS resources.
+          with tempfile.TemporaryDirectory(prefix="lambda-package-", dir=os.environ["RUNNER_TEMP"]) as work:
+              scratch = Path(work)
+              module = scratch / relative
+              module.mkdir(parents=True)
+              (scratch / "shared/incident-runtime").mkdir(parents=True)
+              shutil.copyfile(source / handler, module / handler)
+              for name, path in expected.items():
+                  if name != handler:
+                      shutil.copyfile(path, scratch / "shared/incident-runtime" / name)
+              (module / ".terraform.lock.hcl").write_text(lock_block + "\n")
+              (module / "package.tf").write_text(
+                  'terraform {\n  required_providers {\n    archive = {\n'
+                  f'      source = "hashicorp/archive"\n      version = "{version}"\n'
+                  '    }\n  }\n}\n' + archive_block + '\n'
+                  f'output "package_hash" {{ value = data.archive_file.{resource}.output_base64sha256 }}\n'
+              )
+              terraform = ["terraform", f"-chdir={module}"]
+              subprocess.run(
+                  terraform + ["init", "-backend=false", "-input=false", "-lockfile=readonly",
+                               f"-plugin-dir={source / '.terraform/providers'}"],
+                  check=True,
+              )
+              subprocess.run(terraform + ["plan", "-input=false", "-no-color", "-out=package.tfplan"], check=True)
+              package = module / (Path(handler).stem + ".zip")
+              with zipfile.ZipFile(package) as archive:
+                  assert archive.testzip() is None
+                  assert sorted(archive.namelist()) == sorted(expected)
+                  for name, path in expected.items():
+                      payload = archive.read(name)
+                      assert payload == path.read_bytes(), name
+                      compile(payload, name, "exec")
+              print(f"Verified provider-generated {package.name}: {', '.join(sorted(expected))}")
+          PY
       - name: TFLint (pinned container)
         working-directory: ${{ matrix.directory }}
         run: |
