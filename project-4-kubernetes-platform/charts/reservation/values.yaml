@@ -6,3 +6,5 @@ gid: 0
 fixturePath: /app/demo.sqlite
 telemetry:
   enabled: false
+resilience:
+  enabled: false

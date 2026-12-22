@@ -5,6 +5,12 @@ set -Eeuo pipefail
 mkdir -p "$EVIDENCE"
 exec > >(tee "$EVIDENCE/teardown.txt") 2>&1
 trap 'echo "Teardown failure at line $LINENO" >&2' ERR
+# Recover any frozen node from the labelled run before API cleanup.
+while IFS= read -r node; do
+  if [[ "$(docker inspect "$node" --format '{{.State.Paused}}' 2>/dev/null || true)" == true ]]; then
+    timeout 20s docker unpause "$node" || echo "Frozen node recovery incomplete; cluster deletion will retry"
+  fi
+done < <(docker ps -aq --filter "label=io.x-k8s.kind.cluster=$CLUSTER_NAME")
 # Quiesce only workloads and node services in this run's private cluster.
 if [[ -f "$KUBECONFIG" ]] && [[ "$(kubectl config current-context 2>/dev/null)" == "kind-$CLUSTER_NAME" ]]; then
   kubectl -n argocd scale statefulset argocd-application-controller --replicas=0 >/dev/null 2>&1 || true

@@ -1,12 +1,12 @@
-name: Project 4 Phase 5 - isolated observability lab
+name: Project 4 Phase 6 - isolated resilience and regression lab
 on:
   push:
-    branches: [project4-phase-5]
+    branches: [project4-phase-6]
     paths: ['.github/workflows/project4-ci.yml', 'project-4-kubernetes-platform/**']
 permissions:
   contents: read
 concurrency:
-  group: project4-phase5-${{ github.ref }}
+  group: project4-phase6-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   lab:
@@ -33,7 +33,7 @@ jobs:
           printf 'commit=%s\nrun_id=%s\nrunner_image=%s\nrunner_version=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
           test "$RUNNER_OS" = Linux
           test "$RUNNER_ARCH" = X64
-          test "$GITHUB_REF" = refs/heads/project4-phase-5
+          test "$GITHUB_REF" = refs/heads/project4-phase-6
           test -f project-2-ecs-cicd/app/Dockerfile
           for key in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI; do
             if [[ -n "${!key:-}" ]]; then echo "Unexpected AWS credential configuration: $key"; exit 1; fi
@@ -200,7 +200,7 @@ jobs:
           for name,path in zip(("result","project4_result"),sys.argv[1:3]):
               suites=list(ET.parse(path).getroot().iter("testsuite"))
               counts={k:sum(int(s.get(k,"0")) for s in suites) for k in ("tests","failures","errors","skipped")}
-              minimum={"result":166,"project4_result":41}[name]
+              minimum={"result":166,"project4_result":62}[name]
               assert counts["tests"]>=minimum and counts["failures"]==counts["errors"]==counts["skipped"]==0, counts
               with open(sys.argv[3],"a") as f: f.write(name+"="+",".join(f"{k}={v}" for k,v in counts.items())+"\n")
           PY
@@ -314,6 +314,11 @@ jobs:
         run: |
           set -euo pipefail
           bash "$PROJECT/scripts/observability.sh" 2>&1 | tee "$EVIDENCE/observability-acceptance.txt"
+      - name: Measure pod deletion, Git revert and worker failure recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$PROJECT/scripts/resilience.py" 2>&1 | tee "$EVIDENCE/resilience-acceptance.txt"
       - name: Capture allowlisted lab diagnostics before teardown
         if: always() && env.KUBECONFIG != ''
         env:
@@ -333,11 +338,11 @@ jobs:
           cd "$EVIDENCE"
           find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
           sha256sum -c SHA256SUMS
-      - name: Capture Phase 5 evidence
+      - name: Capture Phase 6 evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: project4-phase5-evidence
+          name: project4-phase6-evidence
           path: ${{ runner.temp }}/project4-preflight/
           if-no-files-found: error
           retention-days: 7

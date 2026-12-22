@@ -17,3 +17,7 @@ Run [51095972324](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/runs/5
 ### Phase 4 — independently approved
 
 Run 51104677825, candidate 027ee198f74e802859de7a9834ede5fc2ced94e9, artifact 17567402420. The exact original ZIP, outer checksum and all 148 member checksums are permanently archived as `phase4-validated-51104677825.zip`, `.zip.sha256` and `.SHA256SUMS`. Independent audit PASS: 4 allowed and 6 denied connections, 83 exact Hubble records, 203 regression/assertion tests, recovered and healthy GitOps and teardown. DNS was verified functionally rather than via a separate Hubble DNS denial test; workload namespace isolation only.
+
+### Phase 5 — independently approved
+
+[Run 51128620584](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/runs/51128620584), commit `f4969e256e74b44febd93b1ebc57d818cec3b602`, artifact 17577711658. Original ZIP independently verified (123,389 bytes, SHA-256 `ca7f628fe2ebecac3c8cdebc40431d7627f7e6df231a053e7c7f5419d97cb2bd`, all 199 member checksums). PASS: 213 tests; 32 actual HTTP 503s fired and cleared the alert; 16/16 reservation responses during Collector outage; fresh traces; 5 allowed/8 denied connections and 106 correlated Hubble records; healthy GitOps and teardown. The original is retained outside Git rather than duplicating it or its manifests here. Phase 5 evidence validates that exact commit, not later Phase 6 commits.

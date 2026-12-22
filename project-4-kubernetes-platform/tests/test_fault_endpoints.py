@@ -55,3 +55,58 @@ def test_invalid_endpoint_never_passes(mutation):
     mutation(sample)
     with pytest.raises(ValueError):
         validate(sample, **EXPECTED)
+
+
+from resilience import healthy, successful
+
+
+def recovered_state():
+    pods = [
+        {"name": f"reservation-{i}", "uid": f"uid-{i}", "ip": f"10.244.{i}.2",
+         "node": f"worker-{i}", "deleting": False, "phase": "Running",
+         "ready": True, "image": "verified", "fixture": "/app/demo.sqlite"}
+        for i in (1, 2)
+    ]
+    return {
+        "nodes": [{"name": p["node"], "ready": "True"} for p in pods],
+        "pods": pods,
+        "endpoints": [{"uid": p["uid"], "name": p["name"], "namespace": "rsvp-gitops",
+                       "kind": "Pod", "addresses": [p["ip"]], "ready": True,
+                       "serving": True, "terminating": False, "owned": True}
+                      for p in pods],
+    }
+
+
+def test_resilience_requires_exact_ready_pods_and_endpoints():
+    assert healthy(recovered_state(), "verified")
+    assert not healthy(recovered_state(), "verified", ("worker-1",))
+
+
+@pytest.mark.parametrize("mutation", [
+    lambda s: s["nodes"][0].update(ready="Unknown"),
+    lambda s: s["pods"][0].update(deleting=True),
+    lambda s: s["pods"][0].update(ready=False),
+    lambda s: s["pods"][0].update(image="wrong"),
+    lambda s: s["pods"][0].update(fixture="/missing"),
+    lambda s: s["pods"][0].update(node="worker-2"),
+    lambda s: s["endpoints"][0].update(ready=False),
+    lambda s: s["endpoints"][0].update(serving=False),
+    lambda s: s["endpoints"][0].update(owned=False),
+    lambda s: s["endpoints"][0].update(terminating=True),
+    lambda s: s["endpoints"][0].update(uid="wrong"),
+    lambda s: s["endpoints"][0].update(addresses=["10.1.1.1"]),
+    lambda s: s["endpoints"].append(deepcopy(s["endpoints"][0])),
+])
+def test_invalid_resilience_snapshot_never_passes(mutation):
+    state = recovered_state()
+    mutation(state)
+    assert not healthy(state, "verified")
+
+
+def test_resilience_request_requires_fixture_and_bounded_duration():
+    row = {"status": 200, "fixture_matches": True, "seconds": 0.01}
+    assert successful(row)
+    assert not successful(dict(row, fixture_matches=False))
+    assert not successful(dict(row, seconds=float("nan")))
+    assert not successful(dict(row, seconds=3))
+    assert successful(dict(row, status=503), 503)
