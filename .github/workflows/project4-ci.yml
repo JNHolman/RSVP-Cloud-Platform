@@ -33,7 +33,8 @@ jobs:
           ./helm show chart argo-cd.tgz | tee chart.txt
           grep -Fx 'appVersion: v3.6.7' chart.txt
           for ref in quay.io/argoproj/argocd:v3.6.7 docker.io/library/redis:8.6.4-alpine; do
-            digest="$(docker buildx imagetools inspect "$ref" | awk '/^Digest:/{print $2;exit}')"
+            docker buildx imagetools inspect "$ref" > image-inspect.txt
+            digest="$(awk '/^Digest:/{print $2;exit}' image-inspect.txt)"
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
             if [[ "$ref" == quay.io/* ]]; then name=argo; else name=redis; fi
             printf '%s=%s\n' "$name" "$digest" >> "$GITHUB_OUTPUT"
