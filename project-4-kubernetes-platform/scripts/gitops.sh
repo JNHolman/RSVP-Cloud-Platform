@@ -137,6 +137,10 @@ check_replicas() {
 publish() {
   git -C "$work" push "$bare" lab
   record_history
+  local head
+  head="$(git -C "$work" rev-parse HEAD)"
+  kubectl -n argocd exec deployment/argocd-repo-server -- git ls-remote "$git_url" refs/heads/lab > "$ev/remote-$head.txt"
+  test "$(awk '{print $1}' "$ev/remote-$head.txt")" = "$head"
 }
 # Only bootstrap the declarative Argo CD Application; repo revisions drive workload changes.
 sed "s|__LAB_REPOSITORY__|$git_url|g" "$project/gitops/application.yaml" > "$root/application.yaml"
@@ -196,15 +200,27 @@ sed -i 's/^image: .*/image: "invalid-image"/' "$work/chart/values-runtime.yaml"
 git -C "$work" add chart/values-runtime.yaml
 git -C "$work" commit -m 'Exercise invalid desired-state chart guard'
 rev4="$(git -C "$work" rev-parse HEAD)"
+# Independently prove the exact Git working tree fails the intended chart guard.
+if helm template "$app" "$work/chart" -n "$namespace" -f "$work/chart/values-gitops.yaml" -f "$work/chart/values-runtime.yaml" > "$root/invalid-render.txt" 2>&1; then
+  echo 'Invalid chart unexpectedly rendered'; exit 1
+fi
+grep -Fq 'image must be the locally built commit-tagged Project 4 image' "$root/invalid-render.txt"
+printf 'revision=%s\nchart_guard=verified\n' "$rev4" > "$ev/invalid-chart-guard.txt"
 publish
+# Explicitly invalidate the manifest cache for the negative test. This is a
+# comparison refresh, not a manual sync or a mutation of the managed workload.
+kubectl -n argocd annotate application "$app" argocd.argoproj.io/refresh=hard --overwrite
+printf 'hard_refresh_requested=true\nmanual_sync=false\n' > "$ev/invalid-refresh.txt"
 for _ in $(seq 1 60); do
   app_status "$app" "$ev/invalid-revision.json"
   if kubectl -n argocd get application "$app" -o json |
     jq -e '.status.conditions[]? | select(.type=="ComparisonError") | .message | contains("image must be the locally built commit-tagged Project 4 image")' >/dev/null; then break; fi
   sleep 3
 done
-kubectl -n argocd get application "$app" -o json |
-  jq -e '.status.conditions[]? | select(.type=="ComparisonError") | .message | contains("image must be the locally built commit-tagged Project 4 image")' >/dev/null
+app_status "$app" "$ev/invalid-revision.json"
+if ! jq -e 'any(.conditions[]?; .type=="ComparisonError" and .known=="expected-chart-guard")' "$ev/invalid-revision.json" >/dev/null; then
+  echo 'Argo CD did not observe the intended invalid revision'; cat "$ev/invalid-revision.json"; exit 1
+fi
 check_replicas 2
 kubectl -n "$namespace" get deployment "$app" -o json | jq '{uid:.metadata.uid,generation:.metadata.generation,image:.spec.template.spec.containers[0].image}' > "$ev/post-invalid-deployment.json"
 cmp "$ev/pre-invalid-deployment.json" "$ev/post-invalid-deployment.json"
