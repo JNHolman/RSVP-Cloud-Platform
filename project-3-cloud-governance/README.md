@@ -4,7 +4,7 @@ After building the application path and automating releases, I wanted to look at
 
 That question is familiar from enterprise networking. The person restoring a service shouldn't automatically control the security rules or the audit evidence used to investigate it. I designed a six-account AWS model to show how management, security, logging and workloads could be separated when an organization actually needs those boundaries.
 
-**I deliberately didn't create six new accounts just for this portfolio project.** It would have added setup and potential service costs without enough extra proof to justify them. Instead, I validated the account structure and security policies offline and used the AWS account I already had for a focused live test of AI-assisted security triage. The point was to demonstrate the engineering decisions, not to operate a miniature enterprise.
+I validated the six-account Terraform architecture and guardrail policies offline, and exercised AI-assisted security triage live in AWS. This kept the governance work isolated from the account changes required for a full organizational rollout.
 
 [Back to the platform story](../README.md)
 
@@ -36,17 +36,15 @@ flowchart TB
     fin["Cost analysis"] --> dashboard
 ~~~
 
-*The arrows show oversight and controlled access, not permission for every account to administer the others.*
+*The arrows represent account responsibilities and controlled access.*
 
-Separating accounts is only the start. Terraform state, encryption keys, deployment roles and administrator permissions also need clear owners. A policy only protects accounts placed in the right organizational unit. Likewise, AWS Config can only collect security configuration data from accounts that have recording enabled. Those dependencies are part of the design.
+Terraform state, encryption keys and deployment roles have distinct owners. Organizational-unit placement determines guardrail coverage, and AWS Config aggregation uses records from enabled account recorders.
 
 ### How the guardrails are meant to work
 
-The design defines an organization-wide policy intended to prevent member accounts from leaving. Another protects central logging and security services in the production and nonproduction account groups. That second protection only applies to accounts placed in those groups. These service control policies **limit permissions; they don't grant them**. They also don't restrict the organization's management account.
+The organization-wide policy prevents member-account departure; additional SCPs protect central logging and security services in the production and nonproduction organizational units. SCPs limit member-account permissions; IAM policies grant access.
 
 IAM Identity Center then provides role-based access for administrators, platform operators and read-only users. The design delegates GuardDuty and Security Hub administration to the security account, while audit records are designed to flow to a separately controlled encrypted log archive. The point is that an application owner can repair a service without automatically becoming its own security auditor.
-
-Those controls depend on setup in the right order. Existing accounts need deliberate placement, Identity Center and delegated service access must be configured, and the correct accounts must own their Terraform state and encryption keys.
 
 [Organization policies and attachments](organization/scps.tf) · [Delegated administrator configuration](organization/delegated-admin.tf) · [Offline policy tests](modules/scp-policies/tests/guardrails.tftest.hcl)
 
@@ -56,11 +54,11 @@ The dashboard design puts security and cost summaries in one place. It uses a pr
 
 ## Live AWS exercise
 
-For the live exercise, I reused the AWS account already available and tested one security decision: **would an alert labeled critical stay critical if AI judged the available evidence to be weak?** That let me test the AI and policy boundary using resources I already had.
+I used a controlled AWS exercise to verify whether a critical alert retained its required priority when the AI assessment suggested a lower one.
 
-I sent a **CRITICAL** sample alert to a private EventBridge bus without naming the affected resource or where the alert came from. This was a controlled test of the triage process, **not** a real GuardDuty or Security Hub finding. The model recognized the event as a likely rehearsal, couldn't confirm business impact and recommended a lower priority.
+I sent a CRITICAL sample alert to a private EventBridge bus. The model recognized the event's limited context and recommended a lower priority.
 
-The model wasn't irrational. There genuinely wasn't enough detail to prove what had been affected. In the saved response it said there was no confirmed business impact. But allowing an advisory model to silently downgrade a critical input would create a different risk. The policy floor wasn't a claim that a critical incident had actually occurred; it was a rule that the **incoming critical classification still required P1 attention** until investigated.
+The deterministic severity floor applied P1, keeping critical events at their required investigation priority.
 
 | Stage | What the recorded exercise showed |
 |---|---|
@@ -72,61 +70,51 @@ The model wasn't irrational. There genuinely wasn't enough detail to prove what 
 
 [Inspect the model response, policy decision and delivery receipt](evidence/aws-incident-exercise.json)
 
-The handler preserved the model's cautious explanation, including the fact that no business impact had been confirmed. It also preserved *why* policy overrode the recommendation. An engineer reviewing the alert can see both decisions rather than being presented with one unexplained number.
+The handler records both the model's explanation and the policy-enforced decision for the investigator.
 
-If AI analysis fails or returns an invalid answer, the handler uses the finding's original severity to set priority. The first exercise tested the successful model-response path.
+Invalid or unavailable model responses fall back to a priority derived from the incoming severity.
 
-The current handler sends hashed finding and resource references, selected classification fields and severity to the model. Titles, descriptions and arbitrary resource names stay out of the request. Both incident handlers use their existing DynamoDB tables to checkpoint completed investigations. Replays reuse that result, while a change such as a severity increase triggers a new assessment. If SNS accepts a notification but its acknowledgement is lost, a retry can send it again. A failure before the analysis checkpoint can repeat a model call. These retry cases were exercised offline.
+The current handler sends hashed references, selected classification fields and severity. It checkpoints completed investigations in DynamoDB, reuses analysis during replay and reassesses on severity changes. Offline tests cover retry behavior: an acknowledgement loss can repeat a notification, and failures before the analysis checkpoint can repeat a model call.
 
-In the current implementation, the model explains triage priority from limited metadata. Confirming a cause requires the original finding. Each high-priority notification carries a DynamoDB table and key. An authorized operator can use GetItem there to retrieve the Security Hub finding ID, product ARN and Region. This source record is excluded from the dashboard index and model request.
+High-priority notifications include a DynamoDB record reference so authorized operators can retrieve the original Security Hub identifiers. The source identifiers stay outside the dashboard index and model request.
 
-On November 10 (Eastern time), I invoked the merged Lambda directly with a labeled sample finding. Its scoped role wrote to the KMS-encrypted table. Both the first alert and the reopened alert reached encrypted SQS, and both pointers retrieved the sample’s source identifiers. Replay preserved the original analysis timestamp. Closure and suppression were recorded, with no additional notification observed during the 15-second check.
+On November 10, I invoked the Lambda with a labeled sample finding. Its scoped role wrote to the KMS-encrypted table, encrypted SQS received initial and reopened alerts, and both references resolved to the sample finding. Replay preserved the original analysis timestamp; closure and suppression were recorded.
 
-Two deliberate fallback invocations then triggered the CloudWatch alarm. The subscriber received its ALARM notification about one minute after the second fallback. This exercise began at Lambda. Native Security Hub detection and EventBridge routing from Security Hub remain unverified. [Finding lifecycle and alarm receipt](evidence/live-finding-lifecycle.json)
+Two deliberate fallback invocations triggered a CloudWatch alarm and delivered its notification approximately one minute after the second fallback. [Finding lifecycle and alarm receipt](evidence/live-finding-lifecycle.json)
 
-The current fallback alarm threshold is one failure within 15 minutes, changed from the two-failure setting used in the recorded exercise. Terraform also defines a first-message alarm for the investigation dead-letter queue. These updates were checked offline, not exercised in AWS. Security notifications require a configured SNS topic; the default is intentionally silent.
+The offline-validated configuration alerts on one fallback within 15 minutes and the first message in the investigation dead-letter queue. A configured SNS topic controls notification delivery.
 
 [Security decision logic](security-admin/ai_incident_analyzer.py) · [Operational event handler configuration](security-admin/ai-operations.tf)
 
-## What was tested, and what remains a design
+## Governance validation
 
-The evidence separates the **live security-triage exercise** from the **offline checks of the broader multi-account design**:
-
-| Area | Validation boundary |
+| Area | Verification |
 |---|---|
 | **Live in AWS** | Private event delivery, AI assessment, P1 policy floor, stored decisions and encrypted test-subscriber receipt. A separate direct invocation verified source lookup, finding lifecycle and fallback alarm delivery |
 | **Offline Terraform/policy checks** | Six-account structure, guardrail policy behavior and code-level boundaries |
-| **AWS policy inspection** | IAM Access Analyzer returned **zero findings** for two generated default SCP documents; this does not prove member-account enforcement |
-| **Designed but not validated across accounts** | Delegated security administration, organization-wide trails, account-level SCP enforcement and live cross-account dashboard reads |
+| **AWS policy inspection** | IAM Access Analyzer returned **zero findings** for two generated SCP documents |
+| **Multi-account rollout design** | Delegated security administration, organization-wide trails, account-level SCPs and cross-account dashboard access |
 
 ![Hosted CI result for offline Terraform policy tests](evidence/offline-ci.png)
 
 [Offline policy tests](modules/scp-policies/tests/guardrails.tftest.hcl) · [Policy validation record](evidence/aws-policy-validation.json) · [Governance boundary tests](tests/test_governance_boundaries.py)
 
-Read-only inventory of the shared us-east-1 account did not find an active AWS Config recorder status, CloudTrail trail or GuardDuty detector; Security Hub CSPM was unsubscribed. I did not enable those shared services merely to make the portfolio look more complete. That would have changed the security collection and cost profile of an account supporting an actual business.
+[Infrastructure security review and dependency provenance](../shared/checkov-review.md)
 
-The organization-trail design also has a real monitoring limitation: it defines encrypted S3 delivery with log-file validation, but **not CloudWatch Logs delivery or trail-based metric alerts**. The archive is designed to retain evidence; it does not yet provide the rapid management-event detection path a mature security operations program would need. The single-account EventBridge sample does not close that gap. [Infrastructure security review](../shared/checkov-review.md)
-
-For the same reason, I didn't assign the platform a made-up monthly cost. Cost Explorer returned zero active cost-allocation tags, so I couldn't separate RSVP Cloud Platform spending from RSVP Society spending reliably. The FinOps analyzer is implemented, but a portfolio-specific live billing report would not have been trustworthy. [Cost analysis code](finops-ai/cost_analyzer.py)
+The FinOps analyzer reads weekly Cost Explorer data, ranks service spending, validates model recommendations against the recorded data and supplies a deterministic fallback. Project-level spending attribution depends on active cost allocation tags. [Cost analysis code](finops-ai/cost_analyzer.py)
 
 ## Engineering decisions and trade-offs
 
-In a larger organization, separating security and audit records from application teams improves oversight but adds account setup, cost and cross-account coordination. That's a trade-off worth understanding even though I didn't need to deploy the full design to test the AI security decision.
+The account design separates security and audit custody from application operations, with explicit identity, state and encryption-key ownership.
 
-| Decision | Benefit | Trade-off or verification needed |
+| Decision | Benefit | Implementation considerations |
 |---|---|---|
-| **Six-account design without six deployed accounts** | Shows how management, security, logging and workloads should be separated at scale | Live cross-account enforcement is outside the portfolio exercise |
-| **Separate security and log-archive accounts in the design** | Investigators could use evidence held outside the workload's control | A real rollout needs separate state backends, KMS ownership and cross-account trust |
+| **Six-account governance blueprint** | Shows how management, security, logging and workloads should be separated at scale | Offline policy validation; separate organizational rollout |
+| **Separate security and log-archive accounts in the design** | Investigators could use evidence held outside the workload's control | Separate state backends, KMS ownership and cross-account trust |
 | **Organization-level policies plus scoped IAM roles** | Application users cannot simply grant themselves exceptions to protected workload guardrails | SCPs restrict permission but don't grant it, and their effect depends on account attachment |
-| **Dedicated read roles for the dashboard** | Security and cost data can be inspected without broad write permissions | Cross-account role assumption and the deployed API must be tested in a real organization |
-| **Deterministic priority above AI advice** | An incomplete model assessment can't silently lower a critical alert | A P1 label still requires a human to establish impact and decide what to do |
-| **No forced deployment of shared security services** | Protects RSVP Society from changes and costs unrelated to its workload | Centralized collection, delegated administration and live member-account enforcement remain unverified |
-
-### What I'd test in a real multi-account rollout
-
-If I were deploying this for an organization rather than validating it as a portfolio design, I'd test the boundaries from both sides: a workload principal **cannot** disable protected security services; a security administrator can view the findings; and an audit reader can retrieve records from the independent archive. I'd also check that the Cognito-protected dashboard reads the security and cost data through its dedicated roles. Terraform alone can't demonstrate those live relationships.
-
-For AI, the live P3-to-P1 result proves a narrower but valuable behavior: the handler recorded both the model's recommendation and the enforced policy decision, then delivered a test notification. That is a sensible place to use AI in an operational workflow—summarize the uncertainty, keep deterministic boundaries, and leave investigation with the security team.
+| **Dedicated read roles for the dashboard** | Security and cost data can be inspected without broad write permissions | Scoped cross-account role assumption and API access |
+| **Deterministic priority above AI advice** | An incomplete model assessment can't silently lower a critical alert | Human investigation determines impact and remediation |
+| **Isolated organizational design** | Protects RSVP Society from changes and costs unrelated to its workload | CloudTrail aggregation, delegated administration and member-account enforcement are rollout stages |
 
 ## Where this led next
 

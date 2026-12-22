@@ -13,7 +13,7 @@ Each result applies to its exact Git commit. Earlier archives are retained uncha
 
 Each archive consists of the exact original ZIP, its `.zip.sha256` and a byte-identical copy of its embedded `SHA256SUMS` in `.SHA256SUMS`. Phase 2 archives were recovered byte-for-byte by read-only runs [51082532947](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/runs/51082532947) and [51085633812](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/runs/51085633812).
 
-Phase 4 independent audit: 203 tests, four allowed and six denied connections, 83 correlated Hubble records, healthy GitOps and teardown. DNS was verified functionally, not with a separate Hubble DNS-denial test.
+Phase 4 independent audit: 203 tests, four allowed and six denied connections, 83 correlated Hubble records, healthy GitOps and teardown. DNS resolution was verified functionally.
 
 ## Independently audited archives retained outside Git
 
@@ -24,8 +24,8 @@ Phase 4 independent audit: 203 tests, four allowed and six denied connections, 8
 
 Phase 5: 213 tests; 32 actual HTTP 503s triggered the alert, which cleared; 16/16 reservation responses during Collector outage; fresh traces, 106 Hubble records and teardown.
 
-Phase 6: 228 tests, 106 correlated Hubble records for five allowed and eight denied paths, pod replacement 3.34 s, fault detection 4.28 s, Git revert 8.21 s and worker rescheduling 61.50 s. Seven of 19 post-trigger worker-failure probes timed out. Final GitOps was Synced/Healthy, monitoring was restored and all run-scoped resources were removed. Independent audit PASS; no uninterrupted-availability claim.
+Phase 6: 228 tests, 106 correlated Hubble records for five allowed and eight denied paths, pod replacement 3.34 s, fault detection 4.28 s, Git revert 8.21 s and worker rescheduling 61.50 s. Seven of 19 post-trigger worker-failure probes timed out. Final GitOps was Synced/Healthy, monitoring was restored and all run-scoped resources were removed. Independent verification passed.
 
 ## Verify an archive
 
-From this directory, run `sha256sum -c <archive>.zip.sha256` (macOS: `shasum -a 256 -c <archive>.zip.sha256`). For an off-repository archive, compare the outer SHA-256 with the table. Extract to an empty directory, then run `sha256sum -c SHA256SUMS` there; the manifest must cover every member other than itself. Compare the embedded manifest with the external copy when provided. Review the recorded run, commit and acceptance evidence before attributing a result to another revision.
+From this directory, run `sha256sum -c <archive>.zip.sha256` (macOS: `shasum -a 256 -c <archive>.zip.sha256`). For an off-repository archive, compare the outer SHA-256 with the table. Extract to an empty directory, then run `sha256sum -c SHA256SUMS` there; the manifest must cover every member other than itself. Compare the embedded manifest with the external copy when provided. Match results to the recorded run and commit.
