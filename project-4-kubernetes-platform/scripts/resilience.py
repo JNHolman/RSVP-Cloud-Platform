@@ -241,7 +241,6 @@ def main():
         assert all(p["node"] != control_plane for p in ready_members(initial, image))
         save()
 
-        # Pod replacement: distinct UID, unchanged survivor, exact ready endpoints.
         victim, survivor = ready_members(initial, image)
         record = data["pod_deletion"] = {"before": initial, "victim": victim,
                                          "samples": [sample(survivor["name"])], "observations": []}
@@ -259,7 +258,6 @@ def main():
         save()
         print(f"Pod replacement: {record['recovery_seconds']:.2f}s", flush=True)
 
-        # Real Git change: invalid SQLite fixture fails readiness and returns 503.
         record = data["faulty_release"] = {"before": snapshot()}
         assert healthy(record["before"], image)
         assert "fixturePath:" not in values.read_text()
@@ -338,7 +336,6 @@ def main():
         assert command("docker", "inspect", "--format", "{{.State.Paused}}", node) == "true"
 
         def rescheduled(state):
-            nonlocal record
             failed = next(n for n in state["nodes"] if n["name"] == node)
             if failed["ready"] != "True" and "node_detected_seconds" not in record:
                 record["node_detected_seconds"] = time.monotonic() - tick
@@ -372,7 +369,6 @@ def main():
                     f"deployment/{component}", "--timeout=180s", timeout=200)
         command("cilium", "status", "--wait", "--wait-duration", "5m", timeout=320)
         data["post_recovery_requests"] = verified_pods(final)
-        # Check fresh traces for both restored replicas and live scrape health.
         obs = Path(__file__).resolve().parents[1] / "observability"
         sys.path.insert(0, str(obs))
         from check_trace import match_trace

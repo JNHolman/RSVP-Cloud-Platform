@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Argo CD manages the workload from a private, read-only lab Git remote.
 set -Eeuo pipefail
 trap 'echo "GitOps acceptance failure at line $LINENO" >&2' ERR
 : "${KUBECONFIG:?}" "${CLUSTER_NAME:?}" "${EVIDENCE:?}" "${GITHUB_SHA:?}" "${APP_IMAGE:?}" "${APP_IMAGE_ID:?}" "${APP_UID:?}" "${APP_GID:?}" "${RUNNER_TEMP:?}"
@@ -18,7 +17,6 @@ redis_image=docker.io/library/redis:8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f125
 chart="$RUNNER_TEMP/project4-tools/argo-cd-10.20.13.tgz"
 mkdir -p "$work" "$root/repos" "$EVIDENCE/gitops"
 ev="$EVIDENCE/gitops"
-# Capture the Helm archive pin, dependency images and exact render image set.
 printf '%s\n' "$argo_image" "$redis_image" > "$ev/allowed-images.txt"
 helm template argocd "$chart" -n argocd --kube-version 1.36.4 -f "$project/gitops/argocd-values.yaml" > "$root/argocd-rendered.yaml"
 awk '/^[[:space:]]*image:/{print $2}' "$root/argocd-rendered.yaml" | tr -d '"' | sort -u > "$ev/rendered-images.txt"
@@ -46,7 +44,6 @@ sa=system:serviceaccount:argocd:argocd-application-controller
     echo "Denied: $check"
   done
 } | tee "$ev/controller-rbac.txt"
-# Create an actual Git history from the checked-out chart and verified local image.
 git init --bare --initial-branch=lab "$bare"
 touch "$bare/git-daemon-export-ok"
 git -C "$work" init --initial-branch=lab
@@ -80,7 +77,6 @@ rev1="$(git -C "$work" rev-parse HEAD)"
 test "$(awk '{print $1}' "$ev/remote-head.txt")" = "$rev1"
 if git -C "$work" push "$git_url" HEAD:refs/heads/forbidden; then echo 'Unexpected Git write access'; exit 1; fi
 test -z "$(git --git-dir="$bare" for-each-ref refs/heads/forbidden)"
-# Verify the repo-server Pod itself can read the private source.
 kubectl -n argocd exec deployment/argocd-repo-server -- git ls-remote "$git_url" refs/heads/lab > "$ev/reposerver-remote-head.txt"
 test "$(awk '{print $1}' "$ev/reposerver-remote-head.txt")" = "$rev1"
 printf 'private_network=kind\nport_bindings=none\nrepository_mount=read-only\nnetwork_push=denied\nreposerver_read=verified\n' > "$ev/git-isolation.txt"
@@ -148,7 +144,6 @@ sed "s|__LAB_REPOSITORY__|$git_url|g" "$project/gitops/application.yaml" > "$roo
 kubectl apply -f "$root/application.yaml"
 wait_app "$rev1" initial yes
 check_replicas 2
-# Negative project-scope test: target outside the authorized namespace.
 kubectl -n argocd get application "$app" -o json |
   jq 'del(.status,.metadata) + {metadata:{name:"reservation-denied",namespace:"argocd"}} | .spec.destination.namespace="default" | .spec.source.helm.releaseName="reservation-denied"' |
   kubectl create -f -
@@ -176,7 +171,6 @@ done
 check_replicas 2
 jq -e --arg revision "$rev1" --arg previous "$old_started" '.sync.status=="Synced" and .sync.revision==$revision and .health=="Healthy" and .operation.automated==true and .operation.phase=="Succeeded" and .operation.startedAt!=$previous' "$ev/drift-healed.json" >/dev/null
 echo 'Argo CD self-healed observed live drift without a Git revision change'
-# Real desired-state revision: scale to one and add a Git-tracked marker.
 sed -i 's/^replicas: 2$/replicas: 1/' "$work/chart/values-gitops.yaml"
 cp "$project/gitops/revision-marker.yaml" "$work/chart/templates/gitops-marker.yaml"
 git -C "$work" add chart
@@ -195,7 +189,6 @@ wait_app "$rev3" reverted yes
 check_replicas 2
 test -z "$(kubectl -n "$namespace" get configmap gitops-revision-marker --ignore-not-found -o name)"
 echo 'Tracked ConfigMap pruned automatically after Git revert' | tee "$ev/prune.txt"
-# Malformed desired state must not replace a working deployment.
 kubectl -n "$namespace" get deployment "$app" -o json | jq '{uid:.metadata.uid,generation:.metadata.generation,image:.spec.template.spec.containers[0].image}' > "$ev/pre-invalid-deployment.json"
 sed -i 's/^image: .*/image: "invalid-image"/' "$work/chart/values-runtime.yaml"
 git -C "$work" add chart/values-runtime.yaml
@@ -233,7 +226,6 @@ publish
 wait_app "$rev5" recovered no
 check_replicas 2
 printf 'initial=%s\nchanged=%s\nreverted=%s\ninvalid=%s\nrecovered=%s\n' "$rev1" "$rev2" "$rev3" "$rev4" "$rev5" > "$ev/revisions.txt"
-# Verify the recovered replicas are on different worker nodes and use the exact archive loaded in Phase 2.
 kubectl -n "$namespace" get pods -l app.kubernetes.io/instance="$app" -o json |
   jq -e --arg image "$APP_IMAGE" '[.items[] | select(.metadata.deletionTimestamp == null) | {name:.metadata.name,node:.spec.nodeName,image:.spec.containers[0].image,ready:.status.containerStatuses[0].ready,imageID:.status.containerStatuses[0].imageID}] | select(length==2 and (map(.node)|unique|length==2) and all(.[]; .image==$image and .ready==true and (.imageID|length>0)))' > "$ev/recovered-pods.json"
 while read -r pod node pod_digest; do

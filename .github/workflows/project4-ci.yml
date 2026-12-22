@@ -1,5 +1,6 @@
-name: Project 4 Phase 6 - isolated resilience and regression lab
+name: Project 4 — isolated Kubernetes lab
 on:
+  workflow_dispatch:
   push:
     branches: [project4-phase-6]
     paths: ['.github/workflows/project4-ci.yml', 'project-4-kubernetes-platform/**']
@@ -33,7 +34,10 @@ jobs:
           printf 'commit=%s\nrun_id=%s\nrunner_image=%s\nrunner_version=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
           test "$RUNNER_OS" = Linux
           test "$RUNNER_ARCH" = X64
-          test "$GITHUB_REF" = refs/heads/project4-phase-6
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            push:refs/heads/project4-phase-6|workflow_dispatch:refs/heads/project4-phase-6|workflow_dispatch:refs/heads/main) ;;
+            *) echo "Unsupported lab trigger or ref"; exit 1 ;;
+          esac
           test -f project-2-ecs-cicd/app/Dockerfile
           for key in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI; do
             if [[ -n "${!key:-}" ]]; then echo "Unexpected AWS credential configuration: $key"; exit 1; fi
@@ -83,7 +87,6 @@ jobs:
           echo 'b987ad0d195310d3fc96553aa7bcd41d1e97b64713ecdfee3eb48dd27e1ec7d7  cilium.tar.gz' | sha256sum -c -
           tar -xzf cilium.tar.gz cilium
           curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 120 -o kubectl https://dl.k8s.io/release/v1.36.4/bin/linux/amd64/kubectl
-          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 60 -o kubectl.sha256 https://dl.k8s.io/release/v1.36.4/bin/linux/amd64/kubectl.sha256
           echo "8b8f088da2dab964f853b38464033b1be15ede2839eca751482357c45abdd05a  kubectl" | sha256sum -c -
           sha256sum kubectl
           printf 'kubectl_sha=%s\n' "$(sha256sum kubectl | awk '{print $1}')" >> "$GITHUB_OUTPUT"
@@ -279,7 +282,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Reviewed digest resolved by the first full lab run.
           echo_image=gcr.io/k8s-staging-gateway-api/echo-advanced:v20251204-v1.4.1@sha256:96c3b75534386ca36c0c76ac8fdbe695f63f35bb3e0632537ffba9732c1f58c9
           printf 'echo_image=%s\n' "$echo_image" | tee "$EVIDENCE/connectivity-image.txt" >> "$GITHUB_OUTPUT"
           cilium connectivity test --test 'no-policies' --hubble=false --flow-validation disabled --echo-image "$echo_image" --junit-file "$EVIDENCE/cilium-connectivity.xml" 2>&1 | tee "$EVIDENCE/cilium-connectivity.txt"

@@ -4,7 +4,6 @@ set -Eeuo pipefail
 project="$(cd "$(dirname "$0")/.." && pwd)"
 ev="$EVIDENCE/observability"
 mkdir -p "$ev"
-# The base image has already passed all Phase 2 inventory/config checks.
 test "$(docker inspect "$APP_IMAGE" --format '{{.Id}}')" = "$(sed -n 's/^docker_reported_id=//p' "$EVIDENCE/app-image.txt")"
 test "$APP_IMAGE_ID" = "$(sed -n 's/^config_id=//p' "$EVIDENCE/app-image.txt")"
 image="rsvp-project4-observability:$GITHUB_SHA"

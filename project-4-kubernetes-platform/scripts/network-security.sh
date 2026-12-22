@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Verify application policy using live TCP probes and node-local Hubble records.
 set -Eeuo pipefail
 trap 'echo "Network-security acceptance failure at line $LINENO" >&2' ERR
 : "${KUBECONFIG:?}" "${CLUSTER_NAME:?}" "${EVIDENCE:?}" "${APP_IMAGE:?}" "${APP_UID:?}" "${APP_GID:?}" "${APP_IMAGE_ID:?}" "${RUNNER_TEMP:?}"
@@ -110,7 +109,6 @@ for ns in rsvp-lab rsvp-gitops; do
     check_path "$ns-wrong-release-egress" "$ns" "${pods[0]}" "$ns" "$fault" timeout EGRESS
     check_path "$ns-fault-default-deny" "$ns" "$fault" "$ns" "${pods[0]}" timeout EGRESS
   fi
-  # Confirm the Service, DNS and application fixture remain functional after negatives.
   for pod in "${pods[@]}"; do
     kubectl -n "$ns" exec "$pod" -- python -c 'import json,sys,urllib.request; r=json.load(urllib.request.urlopen("http://"+sys.argv[1]+":8080/api/reservations",timeout=5)); assert r["reservations"]==[{"id":1,"event":"Portfolio rehearsal"}]; print(json.dumps(r))' "$app.$ns.svc.cluster.local" > "$ev/$ns-$pod-fixture.json"
   done

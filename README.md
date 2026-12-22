@@ -1,6 +1,6 @@
 # RSVP Cloud Platform
 
-RSVP Cloud Platform wasn't something I originally planned as a portfolio project. It started when I used my event business as a reason to learn AWS. What began as a way to build something useful became a bigger engineering challenge. My background in network engineering kept pulling me toward the questions that matter when something goes wrong: What failed? How do I know a change worked? How do I recover when it doesn't? That curiosity led me into cloud infrastructure, deployment automation, security and AI. The three projects here follow that progression.
+RSVP Cloud Platform wasn't something I originally planned as a portfolio project. It started when I used my event business as a reason to learn AWS. What began as a way to build something useful became a bigger engineering challenge. My background in network engineering kept pulling me toward the questions that matter when something goes wrong: What failed? How do I know a change worked? How do I recover when it doesn't? That curiosity led me into cloud infrastructure, deployment automation, security and AI. The four projects here follow that progression.
 
 ## Where this came from
 
@@ -46,7 +46,7 @@ My networking background shapes these decisions. A permitted route doesn't prove
 | Backups and availability settings are not the same as recovery | Multi-AZ database design, snapshot and point-in-time restores, and reads of known data | Verifies what can be recovered and what still needs testing |
 | Security advice and authorization must remain separate | Offline governance policies and a separately tested AI severity rule | Limits who can change the environment and prevents a model from silently lowering an alert's priority |
 
-## How the three projects fit together
+## How the four projects fit together
 
 **[1. Cloud Foundation](project-1-cloud-foundation/README.md)** establishes the private network, application and database that the rest of the lab depends on. It focuses on proving the full request path, investigating alarms and restoring usable data.
 
@@ -54,7 +54,9 @@ My networking background shapes these decisions. A permitted route doesn't prove
 
 **[3. Cloud Governance](project-3-cloud-governance/README.md)** examines who should control changes, security reviews and audit records as that environment grows. Its six-account design was checked offline; the AI security-priority exercise was tested separately in an existing AWS account.
 
-## The platform in plain English
+**[4. Kubernetes Platform Engineering](project-4-kubernetes-platform/README.md)** reuses the reservation container in a separate three-node kind lab with Helm, Argo CD, Cilium/Hubble, Prometheus, Grafana and OpenTelemetry. A fresh, independently audited run passed 228 tests, correlated 106 Hubble records and measured pod replacement (3.34s), Git revert recovery (8.21s) and worker rescheduling (61.50s). Seven worker-failure requests timed out; recovery, not uninterrupted availability, was demonstrated.
+
+## AWS platform in plain English
 
 ~~~mermaid
 flowchart TB
@@ -97,7 +99,7 @@ The business migration taught me that a sound design is not the one with the mos
 | **Public HTTPS entry point with private applications and database** | Keep users on the intended route without exposing application servers or data directly | Additional routing, firewall and access-control complexity |
 | **One NAT gateway per Availability Zone** | Avoid depending on one zone for private outbound traffic | More baseline cost than a single shared gateway |
 | **Multi-AZ RDS** | Test database redundancy and failover | Higher running cost; the **19.85s database operation** did not measure full application recovery |
-| **ECS Fargate over Kubernetes** | Concentrate on release reliability, networking and scale without managing a cluster | Less control over container hosts |
+| **ECS Fargate for the AWS lab** | Concentrate on release reliability, networking and scale without managing a cluster | Less control over container hosts; Kubernetes is explored separately in Project 4 |
 | **GitHub OIDC instead of permanent deployment keys** | Limit the lifetime and scope of deployment credentials | GitHub restricts lab `prod` to the PR-protected `main` branch. Both release workflows check CI for the selected commit. A human reviewer is optional |
 | **Immutable Git-revision images and a separate release pipeline** | Verify what actually reached the service and prevent Terraform from silently reverting an application version | Image lifecycle and explicit handoff when task definitions change |
 | **Bounded AI analysis, with fixed rules and human ownership** | Use models to summarize evidence without letting them silently authorize changes or reduce critical severity | Model conclusions are provisional, and failure handling must be tested |

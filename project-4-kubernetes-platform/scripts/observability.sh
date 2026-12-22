@@ -83,7 +83,6 @@ while read -r pod node digest; do
   docker exec "$node" crictl inspecti "$OBS_IMAGE" | jq -e --arg id "$OBS_IMAGE_ID" --arg digest "$digest" '{id:.status.id,repoDigests:.status.repoDigests}|select(.id==$id and (.repoDigests|index($digest)!=null))' > "$ev/$pod-image.json"
 done < <(jq -r '.[]|[.name,.node,.imageID]|@tsv' "$ev/application-pods.json")
 mapfile -t pods < <(jq -r '.[].name' "$ev/application-pods.json")
-# Verify the added narrow path and denials; collect exact Hubble matches.
 mapfile -t agents < <(kubectl -n kube-system get pods -l k8s-app=cilium -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')
 probe() {
   local label="$1" sns="$2" sp="$3" dns="$4" dp="$5" port="$6" expected="$7" direction="$8"
