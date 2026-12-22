@@ -103,7 +103,7 @@ I sent **1,625 requests** during a controlled test with a temporarily low CPU ta
 
 **Separate infrastructure and release ownership.** Terraform manages the ECS baseline, and GitHub Actions promotes the application revision, including deliberate promotion of task-definition baseline changes.
 
-**Controlled deployment access.** GitHub OIDC binds the deployment role to the repository and environment. The lab's production environment accepts only PR-protected main; the bootstrap and release workflows require a passing main-push CI result for the selected commit before requesting AWS credentials. [OIDC trust policy](bootstrap-delivery/main.tf) · [GitHub environment settings](https://api.github.com/repos/JNHolman/RSVP-Cloud-Platform/environments/prod)
+**Controlled deployment access.** GitHub OIDC binds the deployment role to the repository and environment. I restricted the lab’s GitHub `prod` environment to the `main` branch and required pull requests for changes to main. A second person’s approval is optional. The bootstrap and release workflows require a passing main-push CI result for the selected commit before requesting AWS credentials. These controls were added after the live ECS exercise. [OIDC trust policy](bootstrap-delivery/main.tf) · [GitHub environment settings](https://api.github.com/repos/JNHolman/RSVP-Cloud-Platform/environments/prod)
 
 **Image security.** I rebuilt the original Bookworm image on Trixie, reducing the ECR high findings from nine to two in the candidate scan. Trivy gates qualifying fixable HIGH/CRITICAL findings. [Image scan comparison](evidence/2026-11-08.md#post-demo-image-remediation) · [Infrastructure review](../shared/checkov-review.md)
 
