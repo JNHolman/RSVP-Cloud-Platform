@@ -4,7 +4,7 @@
 
 An ephemeral, three-node kind cluster on the standard GitHub-hosted Linux runner. Cilium provides the CNI using Kubernetes IPAM and VXLAN; kube-proxy remains responsible for services. Helm packages the existing Project 2 Flask/Gunicorn container and existing read-only SQLite fixture. Neither Project 2 source nor its Dockerfile is copied into this project.
 
-The workflow uses the same Dockerfile with a temporary build-only copy that replaces its base image tag with the reviewed digest. Existing direct Python dependency pins remain in effect; the existing Dockerfile's apt and transitive dependency resolution is not a hermetic lock. The workflow records installed package versions and actual local image ID. It never pushes the application image to any registry.
+The workflow uses the same Dockerfile with a temporary build-only copy that replaces its base image tag with the reviewed digest. Existing direct Python dependency pins remain in effect; the existing Dockerfile's apt and transitive dependency resolution is not a hermetic lock. The workflow records installed package versions and actual image archive SHA256, Docker-reported ID and independently hashed OCI config digest; the same archive is loaded into kind and CRI image identity is checked on both workers. It never pushes the application image to any registry.
 
 ## Execution and safety boundaries
 

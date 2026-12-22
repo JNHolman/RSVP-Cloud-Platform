@@ -27,7 +27,8 @@ kubectl -n "$namespace" get pods -l app.kubernetes.io/instance=reservation -o js
       and (.status.containerStatuses[0].imageID | length > 0))' >/dev/null
 jq -r '.[].node' "$EVIDENCE/reservation-pods.json" | while read -r node; do
   docker exec "$node" crictl inspecti "$APP_IMAGE" | jq '{id:.status.id,repoTags:.status.repoTags,repoDigests:.status.repoDigests}' | tee "$EVIDENCE/$node-image.json"
-  jq -e --arg expected "$APP_IMAGE_ID" '.id == $expected' "$EVIDENCE/$node-image.json" >/dev/null
+  pod_digest="$(jq -er --arg node "$node" '.[] | select(.node == $node) | .imageID' "$EVIDENCE/reservation-pods.json")"
+  jq -e --arg expected "$APP_IMAGE_ID" --arg pod "$pod_digest" '.id == $expected and (.repoDigests | index($pod) != null)' "$EVIDENCE/$node-image.json" >/dev/null
 done
 echo "Verified two healthy replicas and runtime image identity"
 # Read each replica directly, then exercise ClusterIP/DNS from both worker nodes.

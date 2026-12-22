@@ -171,12 +171,18 @@ jobs:
           grep -Fx 'FROM python:3.12.15-slim-trixie' "$src/Dockerfile"
           { echo "FROM $PYTHON_BASE"; tail -n +2 "$src/Dockerfile"; } > "$RUNNER_TEMP/project4.Dockerfile"
           docker build --pull --file "$RUNNER_TEMP/project4.Dockerfile" --tag "$APP_IMAGE" "$src" 2>&1 | tee "$EVIDENCE/build.txt"
-          image_id="$(docker image inspect "$APP_IMAGE" --format '{{.Id}}')"
+          docker_image_id="$(docker image inspect "$APP_IMAGE" --format '{{.Id}}')"
+          archive="$RUNNER_TEMP/project4-app.tar"
+          docker image save --platform linux/amd64 --output "$archive" "$APP_IMAGE"
+          config_path="$(tar -xOf "$archive" manifest.json | jq -er 'select(length==1) | .[0].Config')"
+          image_id="sha256:$(tar -xOf "$archive" "$config_path" | sha256sum | awk '{print $1}')"
+          [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]
+          sha256sum "$archive" > "$EVIDENCE/app-archive.sha256"
           uid="$(docker run --rm --network none --entrypoint id "$APP_IMAGE" -u)"
           gid="$(docker run --rm --network none --entrypoint id "$APP_IMAGE" -g)"
           test "$uid" -gt 0 && test "$gid" -gt 0
           printf 'APP_IMAGE_ID=%s\nAPP_UID=%s\nAPP_GID=%s\n' "$image_id" "$uid" "$gid" >> "$GITHUB_ENV"
-          printf 'image=%s\nconfig_id=%s\nuid=%s\ngid=%s\n' "$APP_IMAGE" "$image_id" "$uid" "$gid" > "$EVIDENCE/app-image.txt"
+          printf 'image=%s\ndocker_reported_id=%s\nconfig_id=%s\nuid=%s\ngid=%s\n' "$APP_IMAGE" "$docker_image_id" "$image_id" "$uid" "$gid" | tee "$EVIDENCE/app-image.txt"
           docker run --rm --network none --entrypoint pip "$APP_IMAGE" freeze > "$EVIDENCE/app-python-packages.txt"
           docker run --rm --network none --entrypoint dpkg-query "$APP_IMAGE" -W > "$EVIDENCE/app-os-packages.txt"
       - name: Create run-scoped kind cluster and load local image
@@ -185,7 +191,7 @@ jobs:
           set -euo pipefail
           kind create cluster --name "$CLUSTER_NAME" --config "$PROJECT/cluster/kind.yaml" --kubeconfig "$KUBECONFIG" --wait 0s 2>&1 | tee "$EVIDENCE/kind-create.txt"
           test "$(kubectl config current-context)" = "kind-$CLUSTER_NAME"
-          kind load docker-image "$APP_IMAGE" --name "$CLUSTER_NAME"
+          kind load image-archive "$RUNNER_TEMP/project4-app.tar" --name "$CLUSTER_NAME"
           kubectl version -o yaml > "$EVIDENCE/kubernetes-version.yaml"
       - name: Install pinned Cilium CNI and verify node readiness
         shell: bash
