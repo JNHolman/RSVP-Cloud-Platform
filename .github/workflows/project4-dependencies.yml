@@ -24,7 +24,8 @@ jobs:
           test ! -e "$HOME/.aws/credentials" && test ! -e "$HOME/.kube/config"
           test -z "${KUBECONFIG:-}"
           for image in docker.io/prom/prometheus:v3.17.0 docker.io/grafana/grafana:13.4.1 docker.io/otel/opentelemetry-collector-contrib:0.167.0; do
-            digest=$(docker buildx imagetools inspect "$image" | awk '/^Digest:/{print $2;exit}')
+            docker buildx imagetools inspect "$image" > "$RUNNER_TEMP/image-inspect.txt"
+            digest=$(awk '/^Digest:/{print $2;exit}' "$RUNNER_TEMP/image-inspect.txt")
             [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
             printf 'LOCK_IMAGE=%s@%s\n' "$image" "$digest"
           done
