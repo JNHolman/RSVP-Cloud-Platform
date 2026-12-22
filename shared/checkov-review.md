@@ -1,6 +1,6 @@
 # Infrastructure security review
 
-The reviewed [CI run](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/runs/42570392336) reported 887 passes, 42 failures and 15 skips. Counts below refer to failed check/resource pairs. Several checks cover the six-account design, which was tested offline. No new suppressions were added.
+The original [CI run](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/runs/42570392336) reported 887 passes, 42 failures and 15 skips. Counts below refer to failed check/resource pairs. Several checks cover the six-account design, which was tested offline. 
 
 | Disposition | Findings | Engineering assessment |
 |---|---:|---|
@@ -16,7 +16,20 @@ The reviewed [CI run](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/ru
 
 Of the original 42 findings, **4 were corrected, 28 accepted (including the enterprise monitoring limitation), and 10 attributed to static-analysis limitations**. The image scan is separate; two HIGH glibc findings remained on the rebuilt candidate. [Image scan evidence](../project-2-ecs-cicd/evidence/2026-11-08.md#post-demo-image-remediation)
 
+The [later main scan](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/runs/51147868617) and [comparison scan](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/runs/51154657394) reported **894 passed, 38 failed and 15 skipped**. The failed check/resource pairs match the dispositions above.
 
-## Cleanup review baseline
+## Terraform dependency provenance
 
-The [post-Phase 6 main scan](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/runs/51147868617) and [first cleanup PR scan](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/runs/51154657394) both reported **894 passed, 38 failed and 15 skipped**. Comparing the failed check ID/resource pairs found no additions or removals. The 38 remaining findings are covered by the dispositions above; the lab accepts 28 and attributes 10 to static-analysis limitations. This does not claim all controls are implemented or all risks eliminated. Lambda code signing and organization-trail detection latency remain explicit enterprise limitations; no additional suppression is justified merely to make the scan green.
+Keep Terraform 1.6.6 and the provider versions from the [November 11 CI run](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/runs/42986932601): AWS 5.65.0, Archive 2.4.2, TLS 4.0.6.
+
+Use `terraform init -lockfile=readonly`. Avoid provider upgrades until HashiCorp clears the freeze.
+
+### Checksum sources
+
+All hashes in the 11 lock files match these pre-incident commits:
+
+- AWS: [Rust infrastructure](https://github.com/rust-lang/simpleinfra/blob/c2bb10bfdb2f75a2de9fbaa24253350f4d2eec7b/terraform/bors/.terraform.lock.hcl) (2026-01-15), [OpenMRS](https://github.com/openmrs/openmrs-contrib-itsm-terraform/blob/1d6d425202f8ffefd7bac97e4adebfb59abd1ddd/.terraform.lock.hcl) (2026-04-23).
+- TLS: [GOV.UK One Login](https://github.com/govuk-one-login/authentication-api/blob/65090b9b3d20c620b1a6385631ce30e67b9be6ba/ci/terraform/oidc/.terraform.lock.hcl) (2025-02-05).
+- Archive: [LM Academy](https://github.com/lm-academy/terraform-course/blob/a89f82762b9358e2016c4c4064243d9514ad716b/proj03-import-lambda/.terraform.lock.hcl) (2024-03-25), [Google Cloud](https://github.com/GoogleCloudPlatform/solutions-floating-ip-patterns-terraform/blob/137a2b3006e0c992e220226b73d90b1ae8452021/6-routes-keepalived/.terraform.lock.hcl) (2024-06-18), [AWS samples](https://github.com/aws-samples/sagemaker-custom-project-templates/blob/9c6e3ba8ab76bd73c20bde9c84a60f44f6fa1d44/mlops-terraform-cloud/.terraform.lock.hcl) (2024-08-13).
+
+[Archive verification run](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/runs/48319031992) | [Terraform CI](https://github.com/JNHolman/RSVP-Cloud-Platform/actions/runs/48319270384) | [HashiCorp advisory](https://discuss.hashicorp.com/t/78844)
