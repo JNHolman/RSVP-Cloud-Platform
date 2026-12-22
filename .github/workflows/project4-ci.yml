@@ -243,6 +243,104 @@ jobs:
             docker pull "$image"
             docker image inspect "$image" --format '{{.Id}} {{json .RepoDigests}}'
           done < "$PROJECT/locks/observability-images.lock" | tee "$EVIDENCE/observability/pinned-images.txt"
+      - name: Validate exact Collector configuration before creating cluster
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=$(grep -E '^docker.io/otel/opentelemetry-collector-contrib:.*@sha256:[a-f0-9]{64}
+        shell: bash
+        run: bash "$PROJECT/scripts/observability-build.sh"
+      - name: Create run-scoped kind cluster and load local image
+        shell: bash
+        run: |
+          set -euo pipefail
+          kind create cluster --name "$CLUSTER_NAME" --config "$PROJECT/cluster/kind.yaml" --kubeconfig "$KUBECONFIG" --wait 0s 2>&1 | tee "$EVIDENCE/kind-create.txt"
+          test "$(kubectl config current-context)" = "kind-$CLUSTER_NAME"
+          kind load image-archive "$RUNNER_TEMP/project4-app.tar" --name "$CLUSTER_NAME"
+          kubectl version -o yaml > "$EVIDENCE/kubernetes-version.yaml"
+      - name: Install pinned Cilium CNI and verify node readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          chart="$RUNNER_TEMP/project4-tools/cilium-1.20.6.tgz"
+          helm template cilium "$chart" -n kube-system --kube-version 1.36.4 -f "$PROJECT/cluster/cilium-values.yaml" > "$RUNNER_TEMP/cilium-rendered.yaml"
+          awk '/^[[:space:]]*image:/{print $2}' "$RUNNER_TEMP/cilium-rendered.yaml" | tr -d '"' | sort -u > "$EVIDENCE/cilium-images.txt"
+          test -s "$EVIDENCE/cilium-images.txt"
+          if grep -Ev '@sha256:[a-f0-9]{64}$' "$EVIDENCE/cilium-images.txt"; then exit 1; fi
+          helm install cilium "$chart" -n kube-system -f "$PROJECT/cluster/cilium-values.yaml" --wait --timeout 8m
+          kubectl wait --for=condition=Ready nodes --all --timeout=180s
+          kubectl get nodes -o json | jq -e '[.items[] | {name:.metadata.name,ready:([.status.conditions[]|select(.type=="Ready")][0].status)}] | select(length==3 and all(.[];.ready=="True"))' | tee "$EVIDENCE/nodes.json"
+          cilium status --wait --wait-duration 5m 2>&1 | tee "$EVIDENCE/cilium-status.txt"
+          kubectl -n kube-system get pods -o wide > "$EVIDENCE/system-pods.txt"
+      - name: Run scoped Cilium connectivity test
+        id: network
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Reviewed digest resolved by the first full lab run.
+          echo_image=gcr.io/k8s-staging-gateway-api/echo-advanced:v20251204-v1.4.1@sha256:96c3b75534386ca36c0c76ac8fdbe695f63f35bb3e0632537ffba9732c1f58c9
+          printf 'echo_image=%s\n' "$echo_image" | tee "$EVIDENCE/connectivity-image.txt" >> "$GITHUB_OUTPUT"
+          cilium connectivity test --test 'no-policies' --hubble=false --flow-validation disabled --echo-image "$echo_image" --junit-file "$EVIDENCE/cilium-connectivity.xml" 2>&1 | tee "$EVIDENCE/cilium-connectivity.txt"
+          python3 - "$EVIDENCE/cilium-connectivity.xml" "$GITHUB_OUTPUT" <<'PY'
+          import sys,xml.etree.ElementTree as ET
+          suites=list(ET.parse(sys.argv[1]).getroot().iter("testsuite"))
+          counts={k:sum(int(s.get(k,"0")) for s in suites) for k in ("tests","failures","errors","skipped")}
+          assert counts["tests"]>counts["skipped"] and counts["failures"]==counts["errors"]==0, counts
+          with open(sys.argv[2],"a") as f: f.write("result="+",".join(f"{k}={v}" for k,v in counts.items())+"\n")
+          PY
+      - name: 'Connectivity result ${{ steps.network.outputs.result }}'
+        run: test -n '${{ steps.network.outputs.result }}'
+      - name: 'Connectivity image ${{ steps.network.outputs.echo_image }}'
+        run: test -n '${{ steps.network.outputs.echo_image }}'
+      - name: Validate Helm deployment, fixture, service and failure behavior
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$PROJECT/scripts/validate.sh" 2>&1 | tee "$EVIDENCE/acceptance.txt"
+      - name: Validate Argo CD reconciliation and real GitOps revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$PROJECT/scripts/gitops.sh" 2>&1 | tee "$EVIDENCE/gitops-acceptance.txt"
+      - name: Validate enforced network policy and node-local Hubble evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$PROJECT/scripts/network-security.sh" 2>&1 | tee "$EVIDENCE/network-security-acceptance.txt"
+      - name: Validate isolated metrics, dashboards, traces, alert and Collector failure
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$PROJECT/scripts/observability.sh" 2>&1 | tee "$EVIDENCE/observability-acceptance.txt"
+      - name: Capture allowlisted lab diagnostics before teardown
+        if: always() && env.KUBECONFIG != ''
+        env:
+          PRIOR_JOB_STATUS: ${{ job.status }}
+        shell: bash
+        run: bash "$PROJECT/scripts/diagnostics.sh"
+      - name: Always tear down and verify the cluster is absent
+        if: always() && env.KUBECONFIG != ''
+        shell: bash
+        run: |
+          bash "$PROJECT/scripts/teardown.sh"
+      - name: Hash sanitized evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$EVIDENCE"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Capture Phase 5 evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: project4-phase5-evidence
+          path: ${{ runner.temp }}/project4-preflight/
+          if-no-files-found: error
+          retention-days: 7
+ "$PROJECT/locks/observability-images.lock")
+          docker run --rm --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp -v "$GITHUB_WORKSPACE/$PROJECT/observability/chart/config:/config:ro" "$image" validate --config=/config/collector.yaml | tee "$EVIDENCE/observability/collector-config-validation.txt"
       - name: Build isolated telemetry derivative with hash-locked Python wheels
         shell: bash
         run: bash "$PROJECT/scripts/observability-build.sh"

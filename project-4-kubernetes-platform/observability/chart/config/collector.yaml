@@ -19,8 +19,8 @@ exporters:
   prometheus:
     endpoint: 0.0.0.0:8889
     translation_strategy: UnderscoreEscapingWithSuffixes
-    resource_to_telemetry_conversion:
-      enabled: true
+    resource_constant_labels:
+      included: [service.name, service.instance.id]
     metric_expiration: 2m
 service:
   pipelines:

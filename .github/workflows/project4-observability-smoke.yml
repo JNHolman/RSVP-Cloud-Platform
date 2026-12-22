@@ -2,7 +2,7 @@ name: Project 4 Phase 5 pinned component smoke test
 on:
   push:
     branches: [project4-phase-5]
-    paths: ['.github/workflows/project4-observability-smoke.yml']
+    paths: ['.github/workflows/project4-observability-smoke.yml', 'project-4-kubernetes-platform/observability/chart/config/collector.yaml']
 permissions:
   contents: read
 jobs:
