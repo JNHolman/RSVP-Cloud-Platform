@@ -201,7 +201,7 @@ git -C "$work" add chart/values-runtime.yaml
 git -C "$work" commit -m 'Exercise invalid desired-state chart guard'
 rev4="$(git -C "$work" rev-parse HEAD)"
 # Independently prove the exact Git working tree fails the intended chart guard.
-if helm template "$app" "$work/chart" -n "$namespace" -f "$work/chart/values-gitops.yaml" -f "$work/chart/values-runtime.yaml" > "$root/invalid-render.txt" 2>&1; then
+if helm template "$app" "$work/chart" -n "$namespace" --kube-version 1.36.4 -f "$work/chart/values-gitops.yaml" -f "$work/chart/values-runtime.yaml" > "$root/invalid-render.txt" 2>&1; then
   echo 'Invalid chart unexpectedly rendered'; exit 1
 fi
 grep -Fq 'image must be the locally built commit-tagged Project 4 image' "$root/invalid-render.txt"
