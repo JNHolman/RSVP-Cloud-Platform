@@ -1,7 +1,6 @@
 """Check Prometheus and the provisioned Grafana dashboard through loopback."""
 import json
 import math
-import pathlib
 import sys
 import time
 import urllib.parse
@@ -87,7 +86,7 @@ def retry(fn, seconds=90):
     while True:
         try:
             return fn()
-        except (AssertionError, KeyError, ValueError, OSError) as error:
+        except (AssertionError, KeyError, ValueError, OSError):
             if time.monotonic() >= deadline:
                 raise
             time.sleep(2)

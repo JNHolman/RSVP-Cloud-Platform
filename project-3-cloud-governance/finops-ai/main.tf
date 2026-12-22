@@ -1,6 +1,13 @@
 data "archive_file" "cost_analyzer" {
-  type        = "zip"
-  source_file = "${path.module}/cost_analyzer.py"
+  type = "zip"
+  source {
+    content  = file("${path.module}/cost_analyzer.py")
+    filename = "cost_analyzer.py"
+  }
+  source {
+    content  = file("${path.module}/../../shared/incident-runtime/ai_boundary.py")
+    filename = "ai_boundary.py"
+  }
   output_path = "${path.module}/cost_analyzer.zip"
 }
 

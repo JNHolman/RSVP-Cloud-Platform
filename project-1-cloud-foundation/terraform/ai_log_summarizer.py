@@ -7,6 +7,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 import boto3
+from ai_boundary import read_api_key, redact_text
 from incident_replay import process
 
 LOG_GROUP_NAME = os.environ["LOG_GROUP_NAME"]
@@ -26,22 +27,6 @@ secrets = boto3.client("secretsmanager")
 cloudwatch = boto3.client("cloudwatch")
 
 
-_REDACTION_PATTERNS = [
-    (re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"), "[REDACTED_AWS_ACCESS_KEY]"),
-    (re.compile(r"(?i)\b(authorization\s*[:=]\s*(?:bearer\s+)?)[^\s,;]+"), r"\1[REDACTED]"),
-    (re.compile(r"(?i)\b(password|passwd|secret|token|api[_-]?key)\s*[:=]\s*[^\s,;]+"), r"\1=[REDACTED]"),
-    (re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "[REDACTED_EMAIL]"),
-    (re.compile(r"(?<!\d)\d{12}(?!\d)"), "[REDACTED_ACCOUNT_ID]"),
-]
-
-
-def _redact_text(value):
-    text = str(value)
-    for pattern, replacement in _REDACTION_PATTERNS:
-        text = pattern.sub(replacement, text)
-    return text
-
-
 def _metric(name, value=1):
     try:
         cloudwatch.put_metric_data(
@@ -54,12 +39,7 @@ def _metric(name, value=1):
 
 
 def _get_api_key():
-    value = secrets.get_secret_value(SecretId=OPENAI_SECRET_ARN)["SecretString"]
-    try:
-        parsed = json.loads(value)
-        return parsed.get("api_key") or parsed.get("OPENAI_API_KEY") or value
-    except json.JSONDecodeError:
-        return value
+    return read_api_key(secrets, OPENAI_SECRET_ARN)
 
 
 def _extract_output_text(response):
@@ -166,7 +146,7 @@ def _fetch_recent_logs(minutes=5, max_events=120, end_ms=None):
         for event in page.get("events", []):
             message = event.get("message", "")
             # Bound payload and avoid shipping arbitrarily large log lines to an external model.
-            events.append(_redact_text(message[:2000]))
+            events.append(redact_text(message[:2000]))
             if len(events) >= max_events:
                 return events
     return events
@@ -192,7 +172,7 @@ def lambda_handler(event, context):
     detail = event.get("detail", {}) or {}
     alarm_name = detail.get("alarmName", "unknown")
     state = (detail.get("state") or {}).get("value", "unknown")
-    reason = _redact_text((detail.get("state") or {}).get("reason", ""))
+    reason = redact_text((detail.get("state") or {}).get("reason", ""))
 
     if state != "ALARM":
         return {"statusCode": 200, "body": json.dumps({"status": "ignored"})}
@@ -229,7 +209,7 @@ def _investigate(event, alarm_name, state, reason, event_fingerprint):
         # Alarm context is still useful if CloudWatch Logs is temporarily unavailable.
         # Keep the workflow alive and make the missing evidence explicit.
         logs = []
-        log_collection_error = _redact_text(str(exc))[:300]
+        log_collection_error = redact_text(str(exc))[:300]
         _metric("LogCollectionFailure")
 
     evidence = {
@@ -252,7 +232,7 @@ def _investigate(event, alarm_name, state, reason, event_fingerprint):
     except Exception as exc:
         # AI is advisory. Secrets Manager, network, model, or schema failures must
         # degrade to deterministic evidence rather than drop the incident record.
-        analysis = _fallback(_redact_text(str(exc)), evidence)
+        analysis = _fallback(redact_text(str(exc)), evidence)
         analysis_status = "fallback"
         _metric("AnalysisFallback")
 

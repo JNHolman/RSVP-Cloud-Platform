@@ -849,3 +849,51 @@ def test_closed_security_finding_without_analysis_stays_out_of_dashboard(monkeyp
             TableName=module.TABLE, Key={"finding_id": {"S": "replay#" + result["finding_id"]}}
         )
         assert not module.sns.calls
+
+
+def test_shared_ai_boundary_preserves_redaction_and_secret_formats():
+    from ai_boundary import read_api_key, redact_text
+
+    samples = {
+        "AKIA0123456789ABCDEF": "[REDACTED_AWS_ACCESS_KEY]",
+        "Authorization: Bearer sample": "Authorization: Bearer [REDACTED]",
+        "token=sample": "token=[REDACTED]",
+        "admin@example.com": "[REDACTED_EMAIL]",
+        "123456789012": "[REDACTED_ACCOUNT_ID]",
+        "ordinary diagnostic": "ordinary diagnostic",
+    }
+    for value, expected in samples.items():
+        assert redact_text(value) == expected
+
+    for raw in ("sample", '{"api_key":"sample"}', '{"OPENAI_API_KEY":"sample"}'):
+        def get_secret_value(*, SecretId):
+            assert SecretId == "test-secret"
+            return {"SecretString": raw}
+
+        client = types.SimpleNamespace(get_secret_value=get_secret_value)
+        assert read_api_key(client, "test-secret") == "sample"
+
+
+def test_shared_ai_text_extraction_keeps_first_output_and_rejects_absence():
+    import pytest
+    from ai_boundary import extract_first_output_text
+
+    payload = {"output": [{"content": [
+        {"type": "reasoning", "text": "ignore"},
+        {"type": "output_text", "text": "first"},
+        {"type": "output_text", "text": "second"},
+    ]}]}
+    assert extract_first_output_text(payload) == "first"
+    with pytest.raises(ValueError, match="missing output_text"):
+        extract_first_output_text({"output": []})
+
+
+def test_each_ai_lambda_archive_includes_shared_boundary():
+    for relative in (
+        "project-1-cloud-foundation/terraform/ai-logs.tf",
+        "project-3-cloud-governance/security-admin/ai-operations.tf",
+        "project-3-cloud-governance/finops-ai/main.tf",
+    ):
+        source = (ROOT / relative).read_text()
+        assert 'content  = file("${path.module}/../../shared/incident-runtime/ai_boundary.py")' in source
+        assert 'filename = "ai_boundary.py"' in source
