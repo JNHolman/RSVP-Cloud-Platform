@@ -57,7 +57,33 @@ for _ in $(seq 1 50); do
 done
 test -n "$fault"
 kubectl -n "$namespace" get pod "$fault" -o json | jq -e '.status.phase == "Running" and .status.containerStatuses[0].started == true and .status.containerStatuses[0].ready == false' >/dev/null
+fault_uid="$(kubectl -n "$namespace" get pod "$fault" -o jsonpath='{.metadata.uid}')"
+fault_ip="$(kubectl -n "$namespace" get pod "$fault" -o jsonpath='{.status.podIP}')"
+service_uid="$(kubectl -n "$namespace" get service reservation-fault -o jsonpath='{.metadata.uid}')"
+test -n "$fault_uid" && test -n "$fault_ip" && test -n "$service_uid"
+kubectl -n "$namespace" get service reservation-fault -o json | jq -e '
+  (.spec.publishNotReadyAddresses // false) == false and
+  .spec.selector["app.kubernetes.io/instance"] == "reservation-fault"' >/dev/null
+capture_fault_slices() {
+  kubectl -n "$namespace" get endpointslices -l kubernetes.io/service-name=reservation-fault -o json |
+    jq '{items: [.items[] | {metadata: {name: .metadata.name, namespace: .metadata.namespace,
+      labels: {"kubernetes.io/service-name": .metadata.labels["kubernetes.io/service-name"]},
+      ownerReferences: [.metadata.ownerReferences[]? | {kind,name,uid,controller}]},
+      addressType, endpoints: [.endpoints[]? | {addresses, conditions: {ready: .conditions.ready, serving: .conditions.serving, terminating: .conditions.terminating},
+      targetRef: {kind: .targetRef.kind, namespace: .targetRef.namespace, name: .targetRef.name, uid: .targetRef.uid}}]}]}'
+}
+# Wait only for the controller to publish an endpoint. Do not wait away incorrect readiness.
+for _ in $(seq 1 15); do
+  capture_fault_slices > "$EVIDENCE/fault-endpoints-initial.json"
+  if jq -e '[.items[].endpoints[]] | length > 0' "$EVIDENCE/fault-endpoints-initial.json" >/dev/null; then break; fi
+  sleep 2
+done
 check_fault() {
+  local sample="$1"
+  local snapshot="$EVIDENCE/fault-endpoints-$sample.json"
+  capture_fault_slices > "$snapshot"
+  python3 "$project/scripts/check_fault_endpoints.py" "$fault" "$fault_uid" "$fault_ip" "$service_uid" < "$snapshot"
+
   kubectl -n "$namespace" exec "$fault" -- python -c '
 import json, urllib.request, urllib.error
 for path, expected in (("/health", 200), ("/api/reservations", 503)):
@@ -69,11 +95,10 @@ for path, expected in (("/health", 200), ("/api/reservations", 503)):
     print(json.dumps({"path":path,"status":response.status,"body":json.loads(response.read())}))
 '
   kubectl -n "$namespace" get pod "$fault" -o json | jq -e '.status.containerStatuses[0] | {ready,restartCount,started} | select(.ready == false and .restartCount == 0 and .started == true)'
-  kubectl -n "$namespace" get endpointslices -l kubernetes.io/service-name=reservation-fault -o json |
-    jq -e '[.items[].endpoints[]? | select(.conditions.ready == true)] | length == 0'
+  kubectl -n "$namespace" get pod "$fault" -o json | jq -e --arg uid "$fault_uid" --arg ip "$fault_ip" '.metadata.uid == $uid and .status.podIP == $ip' >/dev/null
 }
-check_fault > "$EVIDENCE/fault-before.txt"
+check_fault before | tee "$EVIDENCE/fault-before.txt"
 sleep 20
-check_fault > "$EVIDENCE/fault-after.txt"
+check_fault after | tee "$EVIDENCE/fault-after.txt"
 kubectl -n "$namespace" get deployment reservation -o json | jq -e '.status.readyReplicas == 2'
-echo 'Passed: chart validation, two replicas on different workers, exact release, fixture, service DNS and missing-fixture readiness/liveness separation'
+echo 'Passed: chart validation, two replicas on different workers, exact release, fixture, service DNS and missing-fixture readiness/liveness separation, explicitly non-serving fault EndpointSlice'
