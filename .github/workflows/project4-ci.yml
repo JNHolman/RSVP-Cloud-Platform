@@ -206,12 +206,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Derive the upstream CLI's echo test-image reference and freeze it to its immutable digest for this run.
-          echo_ref="$(cilium connectivity test --help | sed -n 's/.*--echo-image .*default "\([^"]*\)".*/\1/p' | head -1)"
-          test -n "$echo_ref"
-          echo_digest="$(docker buildx imagetools inspect "$echo_ref" | awk '/^Digest:/{print $2;exit}')"
-          [[ "$echo_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          echo_image="${echo_ref%@*}@$echo_digest"
+          # Reviewed digest resolved by the first full lab run.
+          echo_image=gcr.io/k8s-staging-gateway-api/echo-advanced:v20251204-v1.4.1@sha256:96c3b75534386ca36c0c76ac8fdbe695f63f35bb3e0632537ffba9732c1f58c9
           printf 'echo_image=%s\n' "$echo_image" | tee "$EVIDENCE/connectivity-image.txt" >> "$GITHUB_OUTPUT"
           cilium connectivity test --test 'no-policies' --hubble=false --flow-validation disabled --echo-image "$echo_image" --junit-file "$EVIDENCE/cilium-connectivity.xml" 2>&1 | tee "$EVIDENCE/cilium-connectivity.txt"
           python3 - "$EVIDENCE/cilium-connectivity.xml" "$GITHUB_OUTPUT" <<'PY'

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "Acceptance failure at script line $LINENO" >&2' ERR
 : "${KUBECONFIG:?isolated kubeconfig required}" "${CLUSTER_NAME:?}" "${APP_IMAGE:?}" "${APP_IMAGE_ID:?}" "${APP_UID:?}" "${APP_GID:?}" "${EVIDENCE:?}" "${GITHUB_SHA:?}"
 test "$(kubectl config current-context)" = "kind-$CLUSTER_NAME"
 project="$(cd "$(dirname "$0")/.." && pwd)"
@@ -15,6 +16,8 @@ kubectl apply --dry-run=server -n "$namespace" -f "$EVIDENCE/reservation-rendere
 helm install reservation "$chart" -n "$namespace" "${args[@]}" --wait --timeout 4m
 kubectl -n "$namespace" rollout status deployment/reservation --timeout=180s
 kubectl -n "$namespace" get pods -l app.kubernetes.io/instance=reservation -o json |
+  jq '[.items[] | {name:.metadata.name,node:.spec.nodeName,image:.spec.containers[0].image,pullPolicy:.spec.containers[0].imagePullPolicy,ready:.status.containerStatuses[0].ready,restarts:.status.containerStatuses[0].restartCount,imageID:.status.containerStatuses[0].imageID}]' | tee "$EVIDENCE/reservation-pods.json"
+kubectl -n "$namespace" get pods -l app.kubernetes.io/instance=reservation -o json |
   jq -e --arg image "$APP_IMAGE" '
     .items | length == 2 and (map(.spec.nodeName) | unique | length == 2)
     and all(.[]; .spec.containers[0].image == $image
@@ -22,11 +25,11 @@ kubectl -n "$namespace" get pods -l app.kubernetes.io/instance=reservation -o js
       and .status.containerStatuses[0].ready == true
       and .status.containerStatuses[0].restartCount == 0
       and (.status.containerStatuses[0].imageID | length > 0))' >/dev/null
-kubectl -n "$namespace" get pods -l app.kubernetes.io/instance=reservation -o json |
-  jq '[.items[] | {name:.metadata.name,node:.spec.nodeName,ready:.status.containerStatuses[0].ready,restarts:.status.containerStatuses[0].restartCount,imageID:.status.containerStatuses[0].imageID}]' > "$EVIDENCE/reservation-pods.json"
 jq -r '.[].node' "$EVIDENCE/reservation-pods.json" | while read -r node; do
-  docker exec "$node" crictl inspecti "$APP_IMAGE" | jq -e --arg expected "$APP_IMAGE_ID" '.status.id == $expected' >/dev/null
+  docker exec "$node" crictl inspecti "$APP_IMAGE" | jq '{id:.status.id,repoTags:.status.repoTags,repoDigests:.status.repoDigests}' | tee "$EVIDENCE/$node-image.json"
+  jq -e --arg expected "$APP_IMAGE_ID" '.id == $expected' "$EVIDENCE/$node-image.json" >/dev/null
 done
+echo "Verified two healthy replicas and runtime image identity"
 # Read each replica directly, then exercise ClusterIP/DNS from both worker nodes.
 mapfile -t pods < <(kubectl -n "$namespace" get pod -l app.kubernetes.io/instance=reservation -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')
 test "${#pods[@]}" -eq 2
