@@ -63,6 +63,7 @@ jobs:
           PY
           echo "Isolation, resources, kernel prerequisites and Docker checks passed"
       - name: Verify pinned tool downloads and public dependencies
+        id: dependencies
         shell: bash
         run: |
           set -euo pipefail
@@ -81,6 +82,7 @@ jobs:
           curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 60 -o kubectl.sha256 https://dl.k8s.io/release/v1.36.4/bin/linux/amd64/kubectl.sha256
           printf '%s  kubectl\n' "$(cat kubectl.sha256)" | sha256sum -c -
           sha256sum kubectl
+          printf 'kubectl_sha=%s\n' "$(sha256sum kubectl | awk '{print $1}')" >> "$GITHUB_OUTPUT"
           chmod +x kind helm cilium kubectl
           ./kind version
           ./helm version --short
@@ -90,13 +92,29 @@ jobs:
           echo '90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b  rds-ca.pem' | sha256sum -c -
           curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 30 -o /dev/null https://pypi.org/simple/flask/
           curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 30 -o /dev/null https://deb.debian.org/debian/dists/trixie/InRelease
-          ./helm pull oci://quay.io/cilium/charts/cilium --version 1.20.6
+          ./helm pull oci://quay.io/cilium/charts/cilium --version 1.20.6 2>&1 | tee chart-pull.txt
+          chart_digest=$(awk '/Digest: sha256:/{print $2}' chart-pull.txt)
+          [[ "$chart_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf 'chart_digest=%s\n' "$chart_digest" >> "$GITHUB_OUTPUT"
           sha256sum cilium-1.20.6.tgz
+          printf 'chart_sha=%s\n' "$(sha256sum cilium-1.20.6.tgz | awk '{print $1}')" >> "$GITHUB_OUTPUT"
           ./helm template cilium cilium-1.20.6.tgz --namespace kube-system --kube-version 1.36.4 --set ipam.mode=kubernetes --set kubeProxyReplacement=false | awk '/^[[:space:]]*image:/{print $2}' | sort -u
-          docker buildx imagetools inspect python:3.12.15-slim-trixie | sed -n '1,5p'
+          docker buildx imagetools inspect python:3.12.15-slim-trixie > base-inspect.txt
+          sed -n '1,5p' base-inspect.txt
+          base_digest=$(awk '/^Digest:/{print $2; exit}' base-inspect.txt)
+          [[ "$base_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf 'base_digest=%s\n' "$base_digest" >> "$GITHUB_OUTPUT"
           docker pull "$NODE_IMAGE"
           docker image inspect "$NODE_IMAGE" --format 'node_image_id={{.Id}} repository_digests={{json .RepoDigests}}'
           df -h "$RUNNER_TEMP"
+      - name: 'Resolved kubectl SHA256 ${{ steps.dependencies.outputs.kubectl_sha }}'
+        run: test -n '${{ steps.dependencies.outputs.kubectl_sha }}'
+      - name: 'Resolved Cilium chart OCI ${{ steps.dependencies.outputs.chart_digest }}'
+        run: test -n '${{ steps.dependencies.outputs.chart_digest }}'
+      - name: 'Resolved Cilium chart SHA256 ${{ steps.dependencies.outputs.chart_sha }}'
+        run: test -n '${{ steps.dependencies.outputs.chart_sha }}'
+      - name: 'Resolved Python base image ${{ steps.dependencies.outputs.base_digest }}'
+        run: test -n '${{ steps.dependencies.outputs.base_digest }}'
       - name: Verify privileged container and BPF filesystem capability
         shell: bash
         run: |
