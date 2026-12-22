@@ -85,10 +85,17 @@ for ns in rsvp-lab rsvp-gitops; do
   app=reservation
   outside=outside-lab
   if [[ "$ns" == rsvp-gitops ]]; then app=reservation-gitops; outside=outside-gitops; fi
-  kubectl diff -f "$project/network/$ns.yaml"
+  # Compare full semantic specs, not API-managed metadata (generation changes
+  # during a dry-run apply even when isolation rules are identical).
+  canonical='[.[] | (if .kind=="List" then .items[] else . end) |
+    {name:.metadata.name,namespace:.metadata.namespace,
+     spec:(.spec | .ingress=(.ingress // []) | .egress=(.egress // []))}] |
+    sort_by(.name) | select(map(.name)==["default-deny","reservation-dns","reservation-peer-http"])'
+  kubectl create --dry-run=client -f "$project/network/$ns.yaml" -o json |
+    jq -e -S -s "$canonical" > "$ev/$ns-expected-policies.json"
   kubectl -n "$ns" get networkpolicies -o json |
-    jq -e '[.items[] | {name:.metadata.name,namespace:.metadata.namespace,spec}] |
-      select((map(.name)|sort)==["default-deny","reservation-dns","reservation-peer-http"])' > "$ev/$ns-policies.json"
+    jq -e -S -s "$canonical" > "$ev/$ns-policies.json"
+  diff -u "$ev/$ns-expected-policies.json" "$ev/$ns-policies.json"
   kubectl -n "$ns" get ciliumnetworkpolicies -o json | jq -e '.items|length==0' >/dev/null
   mapfile -t pods < <(kubectl -n "$ns" get pods -l "app.kubernetes.io/instance=$app" -o json |
     jq -r '.items[] | select(.metadata.deletionTimestamp==null and .status.containerStatuses[0].ready==true) | .metadata.name')
