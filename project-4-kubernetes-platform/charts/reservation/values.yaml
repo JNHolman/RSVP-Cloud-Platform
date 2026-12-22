@@ -1,0 +1,10 @@
+replicas: 2
+image: ""
+version: ""
+uid: 0
+gid: 0
+fixturePath: /app/demo.sqlite
+telemetry:
+  enabled: false
+resilience:
+  enabled: false

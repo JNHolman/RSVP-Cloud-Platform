@@ -1,0 +1,350 @@
+name: Project 4 — isolated Kubernetes lab
+on:
+  workflow_dispatch:
+  push:
+    branches: [project4-phase-6]
+    paths: ['.github/workflows/project4-ci.yml', 'project-4-kubernetes-platform/**']
+permissions:
+  contents: read
+concurrency:
+  group: project4-phase6-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  lab:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 50
+    env:
+      AWS_EC2_METADATA_DISABLED: 'true'
+      CLUSTER_NAME: rsvp-p4-${{ github.run_id }}-${{ github.run_attempt }}
+      PROJECT: project-4-kubernetes-platform
+      PYTHON_BASE: python:3.12.15-slim-trixie@sha256:a0f57064cbdcd6285fa45f51237ab0b35ea8ebaed06a1f5973e89e19dfb86704
+      NODE_IMAGE: kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify isolation, runner resources and kernel
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/project4-preflight" "$RUNNER_TEMP/project4-tools"
+          echo "EVIDENCE=$RUNNER_TEMP/project4-preflight" >> "$GITHUB_ENV"
+          evidence="$RUNNER_TEMP/project4-preflight/preflight.txt"
+          exec > >(tee -a "$evidence") 2>&1
+          printf 'commit=%s\nrun_id=%s\nrunner_image=%s\nrunner_version=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            push:refs/heads/project4-phase-6|workflow_dispatch:refs/heads/project4-phase-6|workflow_dispatch:refs/heads/main) ;;
+            *) echo "Unsupported lab trigger or ref"; exit 1 ;;
+          esac
+          test -f project-2-ecs-cicd/app/Dockerfile
+          for key in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI; do
+            if [[ -n "${!key:-}" ]]; then echo "Unexpected AWS credential configuration: $key"; exit 1; fi
+          done
+          test ! -e "$HOME/.aws/credentials"
+          test ! -e "$HOME/.kube/config"
+          test -z "${KUBECONFIG:-}"
+          nproc
+          free -m
+          df -h "$RUNNER_TEMP"
+          uname -r
+          test "$(nproc)" -ge 4
+          test "$(awk '/MemTotal/{print $2}' /proc/meminfo)" -ge 14000000
+          test "$(df --output=avail -k "$RUNNER_TEMP" | tail -1)" -ge 10000000
+          test "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs
+          sudo test -r /sys/kernel/btf/vmlinux
+          sudo -n true
+          docker version --format '{{.Server.Version}}'
+          docker info --format 'CgroupDriver={{.CgroupDriver}} CgroupVersion={{.CgroupVersion}}'
+          docker buildx version
+          python3 - <<'PY'
+          import ipaddress, json, subprocess
+          targets = [ipaddress.ip_network(x) for x in ("10.244.0.0/16", "10.96.0.0/12")]
+          for route in json.loads(subprocess.check_output(["ip", "-j", "-4", "route"])):
+              if route.get("dst") in (None, "default"):
+                  continue
+              network = ipaddress.ip_network(route["dst"], strict=False)
+              if any(network.overlaps(target) for target in targets):
+                  raise SystemExit("Lab CIDR overlaps an existing host route")
+          print("Lab pod and service CIDRs do not overlap host routes")
+          PY
+          echo "Isolation, resources, kernel prerequisites and Docker checks passed"
+      - name: Verify pinned tool downloads and public dependencies
+        id: dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/project4-preflight/dependencies.txt"
+          exec > >(tee -a "$evidence") 2>&1
+          cd "$RUNNER_TEMP/project4-tools"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 120 -o kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          echo 'aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind' | sha256sum -c -
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 120 -o helm.tar.gz https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz
+          echo '6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656  helm.tar.gz' | sha256sum -c -
+          tar -xzf helm.tar.gz --strip-components=1 linux-amd64/helm
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 120 -o cilium.tar.gz https://github.com/cilium/cilium-cli/releases/download/v0.20.3/cilium-linux-amd64.tar.gz
+          echo 'b987ad0d195310d3fc96553aa7bcd41d1e97b64713ecdfee3eb48dd27e1ec7d7  cilium.tar.gz' | sha256sum -c -
+          tar -xzf cilium.tar.gz cilium
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 120 -o kubectl https://dl.k8s.io/release/v1.36.4/bin/linux/amd64/kubectl
+          echo "8b8f088da2dab964f853b38464033b1be15ede2839eca751482357c45abdd05a  kubectl" | sha256sum -c -
+          sha256sum kubectl
+          printf 'kubectl_sha=%s\n' "$(sha256sum kubectl | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          chmod +x kind helm cilium kubectl
+          ./kind version
+          ./helm version --short
+          ./cilium version --client
+          ./kubectl version --client
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 60 -o rds-ca.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
+          echo '90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b  rds-ca.pem' | sha256sum -c -
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 30 -o /dev/null https://pypi.org/simple/flask/
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 30 -o /dev/null https://deb.debian.org/debian/dists/trixie/InRelease
+          ./helm pull oci://quay.io/cilium/charts/cilium --version 1.20.6 2>&1 | tee chart-pull.txt
+          chart_digest=$(awk '/Digest: sha256:/{print $2}' chart-pull.txt)
+          [[ "$chart_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf 'chart_digest=%s\n' "$chart_digest" >> "$GITHUB_OUTPUT"
+          test "$chart_digest" = sha256:f80f4a768cbf51123d989f9efcb3185143b8e372d5913a4c8ac70c090b414708
+          echo "f7039072dc5b78e038aa6327deb37f6e74f9a0a659b9a2113e9616aab750d46a  cilium-1.20.6.tgz" | sha256sum -c -
+          sha256sum cilium-1.20.6.tgz
+          printf 'chart_sha=%s\n' "$(sha256sum cilium-1.20.6.tgz | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          ./helm template cilium cilium-1.20.6.tgz --namespace kube-system --kube-version 1.36.4 --set ipam.mode=kubernetes --set kubeProxyReplacement=false | awk '/^[[:space:]]*image:/{print $2}' | sort -u
+          docker buildx imagetools inspect python:3.12.15-slim-trixie > base-inspect.txt
+          sed -n '1,5p' base-inspect.txt
+          base_digest=$(awk '/^Digest:/{print $2; exit}' base-inspect.txt)
+          test "$base_digest" = sha256:a0f57064cbdcd6285fa45f51237ab0b35ea8ebaed06a1f5973e89e19dfb86704
+          printf 'base_digest=%s\n' "$base_digest" >> "$GITHUB_OUTPUT"
+          docker pull "$NODE_IMAGE"
+          docker image inspect "$NODE_IMAGE" --format 'node_image_id={{.Id}} repository_digests={{json .RepoDigests}}'
+          df -h "$RUNNER_TEMP"
+      - name: 'Resolved kubectl SHA256 ${{ steps.dependencies.outputs.kubectl_sha }}'
+        run: test -n '${{ steps.dependencies.outputs.kubectl_sha }}'
+      - name: 'Resolved Cilium chart OCI ${{ steps.dependencies.outputs.chart_digest }}'
+        run: test -n '${{ steps.dependencies.outputs.chart_digest }}'
+      - name: 'Resolved Cilium chart SHA256 ${{ steps.dependencies.outputs.chart_sha }}'
+        run: test -n '${{ steps.dependencies.outputs.chart_sha }}'
+      - name: 'Resolved Python base image ${{ steps.dependencies.outputs.base_digest }}'
+        run: test -n '${{ steps.dependencies.outputs.base_digest }}'
+      - name: Verify privileged container and BPF filesystem capability
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec > >(tee -a "$RUNNER_TEMP/project4-preflight/kernel.txt") 2>&1
+          docker run --rm --privileged --network none --entrypoint /bin/bash "$NODE_IMAGE" -ec '
+            test -r /sys/kernel/btf/vmlinux
+            test "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs
+            mkdir -p /tmp/project4-bpf
+            mount -t bpf bpf /tmp/project4-bpf
+            test "$(stat -fc %T /tmp/project4-bpf)" = bpf_fs
+            umount /tmp/project4-bpf
+            echo "Privileged node container and BPF filesystem mount passed"
+          '
+          echo "Runner preflight passed; Kubernetes cluster not created"
+
+      - name: Verify pinned Argo CD chart and OCI images
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/project4-tools"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 90 -o argo-cd-10.20.13.tgz https://github.com/argoproj/argo-helm/releases/download/argo-cd-10.20.13/argo-cd-10.20.13.tgz
+          echo '189bfb67c3868610b188177e3d0d3849ffcf0241c390aef504a2609f4f3e9c9c  argo-cd-10.20.13.tgz' | sha256sum -c -
+          ./helm show chart argo-cd-10.20.13.tgz | tee "$EVIDENCE/argocd-chart.txt"
+          grep -Fx 'appVersion: v3.6.7' "$EVIDENCE/argocd-chart.txt"
+          docker pull quay.io/argoproj/argocd:v3.6.7@sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910
+          docker pull docker.io/library/redis:8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763
+      - name: Initialize isolated tools and kubeconfig
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "$RUNNER_TEMP/project4-tools" >> "$GITHUB_PATH"
+          echo "KUBECONFIG=$RUNNER_TEMP/$CLUSTER_NAME.kubeconfig" >> "$GITHUB_ENV"
+          echo "APP_IMAGE=rsvp-project4:$GITHUB_SHA" >> "$GITHUB_ENV"
+      - name: Verify permanently archived Phase 2, Phase 3 and Phase 4 evidence sets
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROJECT/evidence"
+          sha256sum -c phase2-validated-51079804871.zip.sha256
+          sha256sum -c phase2-corrected-51083654796.zip.sha256
+          sha256sum -c phase3-validated-51095972324.zip.sha256
+          sha256sum -c phase4-validated-51104677825.zip.sha256
+          python3 - <<'PY' | tee "$EVIDENCE/historical-archive-verification.txt"
+          import hashlib, pathlib, zipfile
+          for stem,count in (("phase2-validated-51079804871",44),("phase2-corrected-51083654796",61),("phase3-validated-51095972324",109),("phase4-validated-51104677825",148)):
+              manifest=pathlib.Path(stem+".SHA256SUMS").read_bytes()
+              with zipfile.ZipFile(stem+".zip") as z:
+                  assert z.read("SHA256SUMS")==manifest
+                  checked=set()
+                  for line in manifest.decode().splitlines():
+                      digest,path=line.split("  ",1)
+                      assert path.startswith("./")
+                      name=path[2:]
+                      assert name not in checked
+                      assert hashlib.sha256(z.read(name)).hexdigest()==digest,name
+                      checked.add(name)
+                  names=[i.filename for i in z.infolist() if not i.is_dir()]
+                  assert len(checked)==count and len(names)==count+1 and set(names)==checked|{"SHA256SUMS"}
+                  print(f"Verified {stem}: all {count} internal checksums")
+          PY
+      - name: Run existing Python regression suite and Project 4 assertion tests
+        id: regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network bridge -e AWS_EC2_METADATA_DISABLED=true -e PYTHONDONTWRITEBYTECODE=1 -v "$GITHUB_WORKSPACE:/repo:ro" -v "$EVIDENCE:/evidence" -w /repo "$PYTHON_BASE" sh -ec '
+            pip install --no-cache-dir --only-binary=:all: -r project-2-ecs-cicd/app/requirements.txt -r project-4-kubernetes-platform/locks/regression-python.lock pytest==9.1.1 "moto[dynamodb]==5.1.14"
+            pip check
+            pip freeze > /evidence/regression-packages.txt
+            diff -u project-4-kubernetes-platform/locks/regression-python.lock /evidence/regression-packages.txt
+            python -m pytest -q -p no:cacheprovider --junitxml=/evidence/regression.xml project-2-ecs-cicd/app/tests shared/tests project-1-cloud-foundation/tests project-2-ecs-cicd/tests project-3-cloud-governance/tests
+            python -m pytest -q -p no:cacheprovider --junitxml=/evidence/project4-regression.xml project-4-kubernetes-platform/tests
+          ' 2>&1 | tee "$EVIDENCE/regression.txt"
+          python3 - "$EVIDENCE/regression.xml" "$EVIDENCE/project4-regression.xml" "$GITHUB_OUTPUT" <<'PY'
+          import sys,xml.etree.ElementTree as ET
+          for name,path in zip(("result","project4_result"),sys.argv[1:3]):
+              suites=list(ET.parse(path).getroot().iter("testsuite"))
+              counts={k:sum(int(s.get(k,"0")) for s in suites) for k in ("tests","failures","errors","skipped")}
+              minimum={"result":166,"project4_result":62}[name]
+              assert counts["tests"]>=minimum and counts["failures"]==counts["errors"]==counts["skipped"]==0, counts
+              with open(sys.argv[3],"a") as f: f.write(name+"="+",".join(f"{k}={v}" for k,v in counts.items())+"\n")
+          PY
+      - name: 'Regression result ${{ steps.regression.outputs.result }}'
+        run: test -n '${{ steps.regression.outputs.result }}'
+      - name: 'Project 4 assertion result ${{ steps.regression.outputs.project4_result }}'
+        run: test -n '${{ steps.regression.outputs.project4_result }}'
+      - name: Build existing RSVP application with pinned base and locked packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          src=project-2-ecs-cicd/app
+          python3 "$PROJECT/scripts/prepare_build.py" "$src/Dockerfile" "$RUNNER_TEMP/project4.Dockerfile" "$PYTHON_BASE" "$PROJECT/locks"
+          docker build --pull --build-context project4-locks="$GITHUB_WORKSPACE/$PROJECT/locks" --file "$RUNNER_TEMP/project4.Dockerfile" --tag "$APP_IMAGE" "$src" 2>&1 | tee "$EVIDENCE/build.txt"
+          docker_image_id="$(docker image inspect "$APP_IMAGE" --format '{{.Id}}')"
+          archive="$RUNNER_TEMP/project4-app.tar"
+          docker image save --platform linux/amd64 --output "$archive" "$APP_IMAGE"
+          config_path="$(tar -xOf "$archive" manifest.json | jq -er 'select(length==1) | .[0].Config')"
+          image_id="sha256:$(tar -xOf "$archive" "$config_path" | sha256sum | awk '{print $1}')"
+          [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]
+          sha256sum "$archive" > "$EVIDENCE/app-archive.sha256"
+          uid="$(docker run --rm --network none --entrypoint id "$APP_IMAGE" -u)"
+          gid="$(docker run --rm --network none --entrypoint id "$APP_IMAGE" -g)"
+          test "$uid" -gt 0 && test "$gid" -gt 0
+          printf 'APP_IMAGE_ID=%s\nAPP_UID=%s\nAPP_GID=%s\n' "$image_id" "$uid" "$gid" >> "$GITHUB_ENV"
+          printf 'image=%s\ndocker_reported_id=%s\nconfig_id=%s\nuid=%s\ngid=%s\n' "$APP_IMAGE" "$docker_image_id" "$image_id" "$uid" "$gid" | tee "$EVIDENCE/app-image.txt"
+          docker run --rm --network none --entrypoint pip "$APP_IMAGE" freeze > "$EVIDENCE/app-python-packages.txt"
+          docker run --rm --network none --entrypoint dpkg-query "$APP_IMAGE" -W > "$EVIDENCE/app-os-packages.txt"
+          diff -u "$PROJECT/locks/app-python.lock" "$EVIDENCE/app-python-packages.txt"
+          diff -u "$PROJECT/locks/app-os-inventory.tsv" "$EVIDENCE/app-os-packages.txt"
+          echo "Verified exact Python and Debian package inventories against locks" | tee "$EVIDENCE/build-lock-verification.txt"
+      - name: Verify and pull digest-pinned observability images
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$EVIDENCE/observability"
+          test "$(wc -l < "$PROJECT/locks/observability-images.lock")" -eq 3
+          while IFS= read -r image; do
+            [[ "$image" =~ @sha256:[a-f0-9]{64}$ ]]
+            docker pull "$image"
+            docker image inspect "$image" --format '{{.Id}} {{json .RepoDigests}}'
+          done < "$PROJECT/locks/observability-images.lock" | tee "$EVIDENCE/observability/pinned-images.txt"
+      - name: Validate exact Collector configuration before creating cluster
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=$(grep -E '^docker.io/otel/opentelemetry-collector-contrib:.*@sha256:[a-f0-9]{64}$' "$PROJECT/locks/observability-images.lock")
+          docker run --rm --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp -v "$GITHUB_WORKSPACE/$PROJECT/observability/chart/config:/config:ro" "$image" validate --config=/config/collector.yaml | tee "$EVIDENCE/observability/collector-config-validation.txt"
+      - name: Build isolated telemetry derivative with hash-locked Python wheels
+        shell: bash
+        run: bash "$PROJECT/scripts/observability-build.sh"
+      - name: Create run-scoped kind cluster and load local image
+        shell: bash
+        run: |
+          set -euo pipefail
+          kind create cluster --name "$CLUSTER_NAME" --config "$PROJECT/cluster/kind.yaml" --kubeconfig "$KUBECONFIG" --wait 0s 2>&1 | tee "$EVIDENCE/kind-create.txt"
+          test "$(kubectl config current-context)" = "kind-$CLUSTER_NAME"
+          kind load image-archive "$RUNNER_TEMP/project4-app.tar" --name "$CLUSTER_NAME"
+          kubectl version -o yaml > "$EVIDENCE/kubernetes-version.yaml"
+      - name: Install pinned Cilium CNI and verify node readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          chart="$RUNNER_TEMP/project4-tools/cilium-1.20.6.tgz"
+          helm template cilium "$chart" -n kube-system --kube-version 1.36.4 -f "$PROJECT/cluster/cilium-values.yaml" > "$RUNNER_TEMP/cilium-rendered.yaml"
+          awk '/^[[:space:]]*image:/{print $2}' "$RUNNER_TEMP/cilium-rendered.yaml" | tr -d '"' | sort -u > "$EVIDENCE/cilium-images.txt"
+          test -s "$EVIDENCE/cilium-images.txt"
+          if grep -Ev '@sha256:[a-f0-9]{64}$' "$EVIDENCE/cilium-images.txt"; then exit 1; fi
+          helm install cilium "$chart" -n kube-system -f "$PROJECT/cluster/cilium-values.yaml" --wait --timeout 8m
+          kubectl wait --for=condition=Ready nodes --all --timeout=180s
+          kubectl get nodes -o json | jq -e '[.items[] | {name:.metadata.name,ready:([.status.conditions[]|select(.type=="Ready")][0].status)}] | select(length==3 and all(.[];.ready=="True"))' | tee "$EVIDENCE/nodes.json"
+          cilium status --wait --wait-duration 5m 2>&1 | tee "$EVIDENCE/cilium-status.txt"
+          kubectl -n kube-system get pods -o wide > "$EVIDENCE/system-pods.txt"
+      - name: Run scoped Cilium connectivity test
+        id: network
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo_image=gcr.io/k8s-staging-gateway-api/echo-advanced:v20251204-v1.4.1@sha256:96c3b75534386ca36c0c76ac8fdbe695f63f35bb3e0632537ffba9732c1f58c9
+          printf 'echo_image=%s\n' "$echo_image" | tee "$EVIDENCE/connectivity-image.txt" >> "$GITHUB_OUTPUT"
+          cilium connectivity test --test 'no-policies' --hubble=false --flow-validation disabled --echo-image "$echo_image" --junit-file "$EVIDENCE/cilium-connectivity.xml" 2>&1 | tee "$EVIDENCE/cilium-connectivity.txt"
+          python3 - "$EVIDENCE/cilium-connectivity.xml" "$GITHUB_OUTPUT" <<'PY'
+          import sys,xml.etree.ElementTree as ET
+          suites=list(ET.parse(sys.argv[1]).getroot().iter("testsuite"))
+          counts={k:sum(int(s.get(k,"0")) for s in suites) for k in ("tests","failures","errors","skipped")}
+          assert counts["tests"]>counts["skipped"] and counts["failures"]==counts["errors"]==0, counts
+          with open(sys.argv[2],"a") as f: f.write("result="+",".join(f"{k}={v}" for k,v in counts.items())+"\n")
+          PY
+      - name: 'Connectivity result ${{ steps.network.outputs.result }}'
+        run: test -n '${{ steps.network.outputs.result }}'
+      - name: 'Connectivity image ${{ steps.network.outputs.echo_image }}'
+        run: test -n '${{ steps.network.outputs.echo_image }}'
+      - name: Validate Helm deployment, fixture, service and failure behavior
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$PROJECT/scripts/validate.sh" 2>&1 | tee "$EVIDENCE/acceptance.txt"
+      - name: Validate Argo CD reconciliation and real GitOps revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$PROJECT/scripts/gitops.sh" 2>&1 | tee "$EVIDENCE/gitops-acceptance.txt"
+      - name: Validate enforced network policy and node-local Hubble evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$PROJECT/scripts/network-security.sh" 2>&1 | tee "$EVIDENCE/network-security-acceptance.txt"
+      - name: Validate isolated metrics, dashboards, traces, alert and Collector failure
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$PROJECT/scripts/observability.sh" 2>&1 | tee "$EVIDENCE/observability-acceptance.txt"
+      - name: Measure pod deletion, Git revert and worker failure recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$PROJECT/scripts/resilience.py" 2>&1 | tee "$EVIDENCE/resilience-acceptance.txt"
+      - name: Capture allowlisted lab diagnostics before teardown
+        if: always() && env.KUBECONFIG != ''
+        env:
+          PRIOR_JOB_STATUS: ${{ job.status }}
+        shell: bash
+        run: bash "$PROJECT/scripts/diagnostics.sh"
+      - name: Always tear down and verify the cluster is absent
+        if: always() && env.KUBECONFIG != ''
+        shell: bash
+        run: |
+          bash "$PROJECT/scripts/teardown.sh"
+      - name: Hash sanitized evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$EVIDENCE"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Capture Phase 6 evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: project4-phase6-evidence
+          path: ${{ runner.temp }}/project4-preflight/
+          if-no-files-found: error
+          retention-days: 7

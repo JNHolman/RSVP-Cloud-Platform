@@ -1,0 +1,144 @@
+{{- $pattern := "^rsvp-project4:[a-f0-9]{40}$" -}}
+{{- if .Values.telemetry.enabled }}{{ $pattern = "^rsvp-project4-observability:[a-f0-9]{40}$" }}{{ end -}}
+{{- if not (regexMatch $pattern .Values.image) }}{{ fail "image must be the locally built commit-tagged Project 4 image" }}{{ end -}}
+{{- if not (regexMatch "^[a-f0-9]{40}$" .Values.version) }}{{ fail "version must be a full Git commit SHA" }}{{ end -}}
+{{- if or (le (.Values.uid | int) 0) (le (.Values.gid | int) 0) }}{{ fail "nonzero numeric UID and GID required" }}{{ end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: reservation
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: {{ .Values.replicas }}
+  {{- if .Values.telemetry.enabled }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  {{- end }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: reservation
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: reservation
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.uid }}
+        runAsGroup: {{ .Values.gid }}
+        seccompProfile:
+          type: RuntimeDefault
+      {{- if .Values.resilience.enabled }}
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 10
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 10
+      {{- end }}
+      affinity:
+        {{- if .Values.resilience.enabled }}
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: DoesNotExist
+        {{- end }}
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: reservation
+                  app.kubernetes.io/instance: {{ .Release.Name }}
+              topologyKey: kubernetes.io/hostname
+      containers:
+        - name: app
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: Never
+          {{- if .Values.telemetry.enabled }}
+          command: ["gunicorn", "telemetry:app", "-b", "0.0.0.0:8080", "--workers", "1", "--access-logfile", "-", "--error-logfile", "-"]
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            {{- if .Values.telemetry.enabled }}
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- end }}
+            - name: APP_VERSION
+              value: {{ .Values.version | quote }}
+            - name: ENV_NAME
+              value: project4-lab
+            - name: SERVICE_NAME
+              value: RSVP Kubernetes Lab
+            - name: DB_MODE
+              value: fixture
+            - name: FIXTURE_DB
+              value: {{ .Values.fixturePath | quote }}
+            - name: AWS_EC2_METADATA_DISABLED
+              value: "true"
+            - name: GUNICORN_CMD_ARGS
+              value: "--worker-tmp-dir /dev/shm"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /api/reservations
+              port: http
+            periodSeconds: 3
+            failureThreshold: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: reservation
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

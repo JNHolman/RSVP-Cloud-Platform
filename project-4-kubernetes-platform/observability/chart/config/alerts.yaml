@@ -1,0 +1,10 @@
+groups:
+  - name: reservation-sli
+    rules:
+      - alert: ReservationErrors
+        expr: sum(increase(rsvp_http_requests_total{http_status_code=~"5.."}[30s])) > 0
+        for: 5s
+        labels:
+          severity: warning
+        annotations:
+          summary: Reservation endpoint is returning server errors

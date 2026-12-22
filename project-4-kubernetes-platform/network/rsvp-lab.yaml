@@ -1,0 +1,66 @@
+# Platform-owned policy; not reconciled by the namespace-scoped Argo controller.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: rsvp-lab
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: reservation-peer-http
+  namespace: rsvp-lab
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: reservation
+      app.kubernetes.io/instance: reservation
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: reservation
+              app.kubernetes.io/instance: reservation
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: reservation
+              app.kubernetes.io/instance: reservation
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: reservation-dns
+  namespace: rsvp-lab
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: reservation
+      app.kubernetes.io/instance: reservation
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53

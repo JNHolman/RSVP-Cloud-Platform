@@ -1,0 +1,7 @@
+apiVersion: v2
+name: reservation
+description: Isolated fixture-only reservation workload
+type: application
+version: 0.1.0
+appVersion: "local"
+kubeVersion: ">=1.36.0-0 <1.37.0-0"

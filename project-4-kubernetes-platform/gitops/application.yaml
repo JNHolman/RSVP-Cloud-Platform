@@ -1,0 +1,43 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: reservation-lab
+  namespace: argocd
+spec:
+  description: Isolated Project 4 reservation GitOps
+  sourceRepos: ["__LAB_REPOSITORY__"]
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: rsvp-gitops
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ConfigMap
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: reservation-gitops
+  namespace: argocd
+spec:
+  project: reservation-lab
+  source:
+    repoURL: "__LAB_REPOSITORY__"
+    targetRevision: refs/heads/lab
+    path: chart
+    helm:
+      releaseName: reservation-gitops
+      valueFiles: ["values-gitops.yaml", "values-runtime.yaml"]
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: rsvp-gitops
+  syncPolicy:
+    automated:
+      enabled: true
+      prune: true
+      selfHeal: true
+      allowEmpty: false

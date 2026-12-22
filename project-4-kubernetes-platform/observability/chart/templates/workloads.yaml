@@ -1,0 +1,118 @@
+{{- range $name, $image := .Values.images }}
+{{- if not (regexMatch "@sha256:[a-f0-9]{64}$" $image) }}{{ fail "telemetry image must have an immutable digest" }}{{ end }}
+{{- if not (has $name (list "prometheus" "grafana" "collector")) }}{{ fail "unexpected telemetry component" }}{{ end }}
+{{- $uid := 10001 }}
+{{- if eq $name "prometheus" }}{{ $uid = 65534 }}{{ end }}
+{{- if eq $name "grafana" }}{{ $uid = 472 }}{{ end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      lab.rsvp/component: {{ $name }}
+  template:
+    metadata:
+      labels:
+        lab.rsvp/component: {{ $name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ $uid }}
+        runAsGroup: {{ $uid }}
+        fsGroup: {{ $uid }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: {{ $name }}
+          image: {{ $image | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          {{- if eq $name "collector" }}
+          args: ["--config=/config/collector.yaml"]
+          ports:
+            - {name: otlp, containerPort: 4318}
+            - {name: metrics, containerPort: 8889}
+          readinessProbe:
+            tcpSocket: {port: otlp}
+            periodSeconds: 3
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          {{- else if eq $name "prometheus" }}
+          args: ["--config.file=/config/prometheus.yaml", "--storage.tsdb.path=/data", "--storage.tsdb.retention.time=1h", "--storage.tsdb.retention.size=128MB"]
+          ports:
+            - {name: http, containerPort: 9090}
+          readinessProbe:
+            httpGet: {path: /-/ready, port: http}
+            periodSeconds: 3
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+          {{- else }}
+          ports:
+            - {name: http, containerPort: 3000}
+          readinessProbe:
+            httpGet: {path: /api/health, port: http}
+            periodSeconds: 3
+          env:
+            - {name: GF_AUTH_ANONYMOUS_ENABLED, value: "true"}
+            - {name: GF_AUTH_ANONYMOUS_ORG_ROLE, value: Viewer}
+            - {name: GF_AUTH_DISABLE_LOGIN_FORM, value: "true"}
+            - {name: GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION, value: "true"}
+            - {name: GF_USERS_ALLOW_SIGN_UP, value: "false"}
+            - {name: GF_ANALYTICS_REPORTING_ENABLED, value: "false"}
+            - {name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false"}
+            - {name: GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES, value: "false"}
+            - {name: GF_LOG_MODE, value: console}
+            - {name: GF_PATHS_PROVISIONING, value: /provisioning}
+          volumeMounts:
+            - {name: config, mountPath: /provisioning/datasources/datasource.yaml, subPath: datasource.yaml, readOnly: true}
+            - {name: config, mountPath: /provisioning/dashboards/provider.yaml, subPath: provider.yaml, readOnly: true}
+            - {name: config, mountPath: /dashboards/dashboard.json, subPath: dashboard.json, readOnly: true}
+            - {name: data, mountPath: /var/lib/grafana}
+            - {name: tmp, mountPath: /tmp}
+          {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}-config
+        - name: data
+          emptyDir: {sizeLimit: 256Mi}
+        - name: tmp
+          emptyDir: {sizeLimit: 32Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  type: ClusterIP
+  selector:
+    lab.rsvp/component: {{ $name }}
+  ports:
+  {{- if eq $name "collector" }}
+    - {name: otlp, port: 4318, targetPort: otlp}
+    - {name: metrics, port: 8889, targetPort: metrics}
+  {{- else }}
+    - name: http
+      port: {{ if eq $name "prometheus" }}9090{{ else }}3000{{ end }}
+      targetPort: http
+  {{- end }}
+{{- end }}

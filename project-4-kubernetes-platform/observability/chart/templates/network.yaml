@@ -1,0 +1,93 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: collector-ingress
+spec:
+  podSelector:
+    matchLabels:
+      lab.rsvp/component: collector
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: rsvp-gitops
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: reservation
+              app.kubernetes.io/instance: reservation-gitops
+      ports: [{protocol: TCP, port: 4318}]
+    - from:
+        - podSelector:
+            matchLabels:
+              lab.rsvp/component: prometheus
+      ports: [{protocol: TCP, port: 8889}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-grafana
+spec:
+  podSelector:
+    matchLabels:
+      lab.rsvp/component: prometheus
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              lab.rsvp/component: grafana
+      ports: [{protocol: TCP, port: 9090}]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              lab.rsvp/component: collector
+      ports: [{protocol: TCP, port: 8889}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: grafana-prometheus
+spec:
+  podSelector:
+    matchLabels:
+      lab.rsvp/component: grafana
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              lab.rsvp/component: prometheus
+      ports: [{protocol: TCP, port: 9090}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: monitoring-dns
+spec:
+  podSelector:
+    matchExpressions:
+      - key: lab.rsvp/component
+        operator: In
+        values: [prometheus, grafana]
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
