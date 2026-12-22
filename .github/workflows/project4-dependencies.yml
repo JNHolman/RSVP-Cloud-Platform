@@ -1,0 +1,41 @@
+name: Project 4 Phase 5 dependency resolution (metadata and wheels only)
+on:
+  push:
+    branches: [project4-phase-5]
+    paths: ['.github/workflows/project4-dependencies.yml']
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      AWS_EC2_METADATA_DISABLED: 'true'
+      PYTHON_BASE: python:3.12.15-slim-trixie@sha256:a0f57064cbdcd6285fa45f51237ab0b35ea8ebaed06a1f5973e89e19dfb86704
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Resolve candidate immutable digests and hash wheels without installing them
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/project4-phase-5
+          test ! -e "$HOME/.aws/credentials" && test ! -e "$HOME/.kube/config"
+          test -z "${KUBECONFIG:-}"
+          for image in docker.io/prom/prometheus:v3.17.0 docker.io/grafana/grafana:13.4.1 docker.io/otel/opentelemetry-collector-contrib:0.167.0; do
+            digest=$(docker buildx imagetools inspect "$image" | awk '/^Digest:/{print $2;exit}')
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            printf 'LOCK_IMAGE=%s@%s\n' "$image" "$digest"
+          done
+          docker run --rm --network bridge -e AWS_EC2_METADATA_DISABLED=true -v "$GITHUB_WORKSPACE:/repo:ro" "$PYTHON_BASE" sh -ec '
+            mkdir /tmp/wheels
+            pip download --disable-pip-version-check --only-binary=:all: --dest /tmp/wheels -c /repo/project-4-kubernetes-platform/locks/app-python.lock opentelemetry-sdk==1.46.2 opentelemetry-exporter-otlp-proto-http==1.46.2
+            python - << "PY"
+          import hashlib, pathlib, zipfile, email
+          for p in sorted(pathlib.Path("/tmp/wheels").glob("*.whl")):
+              with zipfile.ZipFile(p) as z:
+                  info=email.message_from_bytes(z.read(next(n for n in z.namelist() if n.endswith(".dist-info/METADATA"))))
+              print("LOCK_WHEEL="+info["Name"]+"=="+info["Version"]+" --hash=sha256:"+hashlib.sha256(p.read_bytes()).hexdigest())
+          PY
+          '
