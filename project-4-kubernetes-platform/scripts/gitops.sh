@@ -79,7 +79,10 @@ rev1="$(git -C "$work" rev-parse HEAD)"
 test "$(awk '{print $1}' "$ev/remote-head.txt")" = "$rev1"
 if git -C "$work" push "$git_url" HEAD:refs/heads/forbidden; then echo 'Unexpected Git write access'; exit 1; fi
 test -z "$(git --git-dir="$bare" for-each-ref refs/heads/forbidden)"
-printf 'private_network=kind\nport_bindings=none\nrepository_mount=read-only\nnetwork_push=denied\n' > "$ev/git-isolation.txt"
+# Verify the repo-server Pod itself can read the private source.
+kubectl -n argocd exec deployment/argocd-repo-server -- git ls-remote "$git_url" refs/heads/lab > "$ev/reposerver-remote-head.txt"
+test "$(awk '{print $1}' "$ev/reposerver-remote-head.txt")" = "$rev1"
+printf 'private_network=kind\nport_bindings=none\nrepository_mount=read-only\nnetwork_push=denied\nreposerver_read=verified\n' > "$ev/git-isolation.txt"
 record_history() {
   git -C "$work" log --format='%H %P %s' --reverse > "$ev/git-history.txt"
   git --git-dir="$bare" bundle create "$ev/desired-state.bundle" --all
@@ -92,7 +95,19 @@ app_status() {
     jq '{name:.metadata.name,project:.spec.project,destination:.spec.destination,
       sync:{status:.status.sync.status,revision:.status.sync.revision},
       health:.status.health.status, reconciledAt:.status.reconciledAt,
-      conditions:[.status.conditions[]? | {type,lastTransitionTime}],
+      conditions:[.status.conditions[]? | {type,lastTransitionTime,
+        categories: [(.message // "" | ascii_downcase) as $m |
+          (if ($m|test("failed to load target state|generate manifests|manifest generation")) then "target-state" else empty end),
+          (if ($m|test("failed to load live state|cluster cache|failed to sync cluster")) then "live-state" else empty end),
+          (if ($m|test("forbidden|unauthorized|permission denied|not permitted")) then "authorization" else empty end),
+          (if ($m|test("failed to list refs|failed to resolve|repository not|git ls-remote|unable to connect")) then "git-source" else empty end),
+          (if ($m|test("connection refused|timed out|deadline exceeded|dial tcp|unavailable")) then "transport" else empty end),
+          (if ($m|test("helm template|helm.*error|template:")) then "rendering" else empty end),
+          (if ($m|test("failed to get cluster|cluster.*not found|not configured")) then "cluster-registration" else empty end),
+          (if ($m|test("failed to get server version|discovery|api resources")) then "api-discovery" else empty end),
+          (if ($m|test("namespace.*not found|namespaces.*forbidden")) then "namespace-discovery" else empty end)],
+        forbidden:(try (.message | capture("cannot (?<verb>[a-z]+) resource .(?<resource>[a-zA-Z0-9./_-]+). in API group .(?<group>[a-zA-Z0-9./_-]*).") // null) catch null),
+        known:(if (.message // "" | contains("image must be the locally built commit-tagged Project 4 image")) then "expected-chart-guard" else null end)}],
       operation:{phase:.status.operationState.phase,startedAt:.status.operationState.startedAt,finishedAt:.status.operationState.finishedAt,
         automated:.status.operationState.operation.initiatedBy.automated,revision:.status.operationState.syncResult.revision},
       resources:[.status.resources[]? | {group,kind,namespace,name,status,health:.health.status}]}' > "$out"
@@ -100,7 +115,7 @@ app_status() {
 wait_app() {
   local expected="$1" label="$2" require_operation="$3"
   local out="$ev/$label.json"
-  for _ in $(seq 1 60); do
+  for attempt in $(seq 1 60); do
     app_status "$app" "$out"
     if jq -e --arg revision "$expected" --arg operation "$require_operation" '
       .sync.status == "Synced" and .sync.revision == $revision and .health == "Healthy"
@@ -109,6 +124,7 @@ wait_app() {
       echo "Argo CD $label: Synced/Healthy at $expected"
       return 0
     fi
+    if [[ "$label" == initial && "$attempt" -ge 12 ]] && jq -e '[.conditions[].type] | index("ComparisonError") != null' "$out" >/dev/null; then break; fi
     sleep 3
   done
   echo "Argo CD did not converge: $label"; cat "$out"; return 1
