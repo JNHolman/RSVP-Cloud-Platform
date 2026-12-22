@@ -1,0 +1,122 @@
+name: Project 4 Phase 2 - runner preflight
+on:
+  push:
+    branches: [project4-phase-2]
+    paths: ['.github/workflows/project4-ci.yml']
+permissions:
+  contents: read
+concurrency:
+  group: project4-phase2-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  preflight:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    env:
+      AWS_EC2_METADATA_DISABLED: 'true'
+      NODE_IMAGE: kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify isolation, runner resources and kernel
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/project4-preflight" "$RUNNER_TEMP/project4-tools"
+          evidence="$RUNNER_TEMP/project4-preflight/preflight.txt"
+          exec > >(tee -a "$evidence") 2>&1
+          printf 'commit=%s\nrun_id=%s\nrunner_image=%s\nrunner_version=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          test "$GITHUB_REF" = refs/heads/project4-phase-2
+          test -f project-2-ecs-cicd/app/Dockerfile
+          for key in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI; do
+            if [[ -n "${!key:-}" ]]; then echo "Unexpected AWS credential configuration: $key"; exit 1; fi
+          done
+          test ! -e "$HOME/.aws/credentials"
+          test ! -e "$HOME/.kube/config"
+          test -z "${KUBECONFIG:-}"
+          nproc
+          free -m
+          df -h "$RUNNER_TEMP"
+          uname -r
+          test "$(nproc)" -ge 4
+          test "$(awk '/MemTotal/{print $2}' /proc/meminfo)" -ge 14000000
+          test "$(df --output=avail -k "$RUNNER_TEMP" | tail -1)" -ge 10000000
+          test "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs
+          sudo test -r /sys/kernel/btf/vmlinux
+          sudo -n true
+          docker version --format '{{.Server.Version}}'
+          docker info --format 'CgroupDriver={{.CgroupDriver}} CgroupVersion={{.CgroupVersion}}'
+          docker buildx version
+          python3 - <<'PY'
+          import ipaddress, json, subprocess
+          targets = [ipaddress.ip_network(x) for x in ("10.244.0.0/16", "10.96.0.0/12")]
+          for route in json.loads(subprocess.check_output(["ip", "-j", "-4", "route"])):
+              if route.get("dst") in (None, "default"):
+                  continue
+              network = ipaddress.ip_network(route["dst"], strict=False)
+              if any(network.overlaps(target) for target in targets):
+                  raise SystemExit("Lab CIDR overlaps an existing host route")
+          print("Lab pod and service CIDRs do not overlap host routes")
+          PY
+          echo "Isolation, resources, kernel prerequisites and Docker checks passed"
+      - name: Verify pinned tool downloads and public dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/project4-preflight/dependencies.txt"
+          exec > >(tee -a "$evidence") 2>&1
+          cd "$RUNNER_TEMP/project4-tools"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 120 -o kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          echo 'aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind' | sha256sum -c -
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 120 -o helm.tar.gz https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz
+          echo '6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656  helm.tar.gz' | sha256sum -c -
+          tar -xzf helm.tar.gz --strip-components=1 linux-amd64/helm
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 120 -o cilium.tar.gz https://github.com/cilium/cilium-cli/releases/download/v0.20.3/cilium-linux-amd64.tar.gz
+          echo 'b987ad0d195310d3fc96553aa7bcd41d1e97b64713ecdfee3eb48dd27e1ec7d7  cilium.tar.gz' | sha256sum -c -
+          tar -xzf cilium.tar.gz cilium
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 120 -o kubectl https://dl.k8s.io/release/v1.36.4/bin/linux/amd64/kubectl
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 60 -o kubectl.sha256 https://dl.k8s.io/release/v1.36.4/bin/linux/amd64/kubectl.sha256
+          printf '%s  kubectl\n' "$(cat kubectl.sha256)" | sha256sum -c -
+          sha256sum kubectl
+          chmod +x kind helm cilium kubectl
+          ./kind version
+          ./helm version --short
+          ./cilium version --client
+          ./kubectl version --client
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 60 -o rds-ca.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
+          echo '90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b  rds-ca.pem' | sha256sum -c -
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 30 -o /dev/null https://pypi.org/simple/flask/
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 30 -o /dev/null https://deb.debian.org/debian/dists/trixie/InRelease
+          ./helm pull oci://quay.io/cilium/charts/cilium --version 1.20.6
+          sha256sum cilium-1.20.6.tgz
+          ./helm template cilium cilium-1.20.6.tgz --namespace kube-system --kube-version 1.36.4 --set ipam.mode=kubernetes --set kubeProxyReplacement=false | awk '/^[[:space:]]*image:/{print $2}' | sort -u
+          docker buildx imagetools inspect python:3.12.15-slim-trixie | sed -n '1,5p'
+          docker pull "$NODE_IMAGE"
+          docker image inspect "$NODE_IMAGE" --format 'node_image_id={{.Id}} repository_digests={{json .RepoDigests}}'
+          df -h "$RUNNER_TEMP"
+      - name: Verify privileged container and BPF filesystem capability
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec > >(tee -a "$RUNNER_TEMP/project4-preflight/kernel.txt") 2>&1
+          docker run --rm --privileged --network none --entrypoint /bin/bash "$NODE_IMAGE" -ec '
+            test -r /sys/kernel/btf/vmlinux
+            test "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs
+            mkdir -p /tmp/project4-bpf
+            mount -t bpf bpf /tmp/project4-bpf
+            test "$(stat -fc %T /tmp/project4-bpf)" = bpf_fs
+            umount /tmp/project4-bpf
+            echo "Privileged node container and BPF filesystem mount passed"
+          '
+          echo "Runner preflight passed; Kubernetes cluster not created"
+      - name: Capture preflight evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: project4-phase2-runner-preflight
+          path: ${{ runner.temp }}/project4-preflight/
+          if-no-files-found: error
+          retention-days: 7
