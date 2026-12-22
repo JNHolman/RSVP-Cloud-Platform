@@ -31,7 +31,7 @@ collect() {
 # API-controlled reasons can be arbitrary strings: retain only short reason tokens.
 reason='def token: if type == "string" and test("^[A-Za-z0-9_:-]{1,80}$") then . else null end;'
 collect nodes.json "$reason"'[.items[] | {name:.metadata.name,conditions:[.status.conditions[]? | {type,status,reason:(.reason|token)}]}]' get nodes
-for ns in rsvp-lab kube-system cilium-test-1; do
+for ns in rsvp-lab kube-system cilium-test-1 argocd rsvp-gitops; do
   collect "$ns-pods.json" "$reason"'[.items[] | {name:.metadata.name,namespace:.metadata.namespace,node:.spec.nodeName,phase:.status.phase,podIP:.status.podIP,
     conditions:[.status.conditions[]? | {type,status,reason:(.reason|token)}],
     containers:[.status.containerStatuses[]? | {name,ready,started,restartCount,imageID,state:((.state // {})|keys),waitingReason:(.state.waiting.reason|token),terminationReason:(.state.terminated.reason|token),exitCode:.state.terminated.exitCode}]}]' -n "$ns" get pods
@@ -40,6 +40,17 @@ done
 collect rsvp-deployments.json '[.items[] | {name:.metadata.name,desired:.spec.replicas,replicas:.status.replicas,ready:.status.readyReplicas,available:.status.availableReplicas}]' -n rsvp-lab get deployments
 collect rsvp-endpointslices.json '[.items[] | {name:.metadata.name,service:.metadata.labels["kubernetes.io/service-name"],addressType,endpoints:[.endpoints[]? | {addresses,conditions:{ready:.conditions.ready,serving:.conditions.serving,terminating:.conditions.terminating},target:{kind:.targetRef.kind,name:.targetRef.name,uid:.targetRef.uid}}]}]' -n rsvp-lab get endpointslices
 collect cilium-daemonsets.json '[.items[] | {name:.metadata.name,desired:.status.desiredNumberScheduled,ready:.status.numberReady,available:.status.numberAvailable}]' -n kube-system get daemonsets
+collect gitops-applications.json '[.items[] | {name:.metadata.name,project:.spec.project,destination:.spec.destination,syncStatus:.status.sync.status,revision:.status.sync.revision,health:.status.health.status,operationPhase:.status.operationState.phase,conditions:[.status.conditions[]?|{type,lastTransitionTime}]}]' -n argocd get applications.argoproj.io
+collect gitops-deployments.json '[.items[] | {name:.metadata.name,desired:.spec.replicas,ready:.status.readyReplicas,available:.status.availableReplicas}]' -n rsvp-gitops get deployments
+if docker inspect "$CLUSTER_NAME-git" --format '{{json .State}}' 2>/dev/null |
+   jq '{status:.Status,running:.Running,exitCode:.ExitCode}' > "$out/git-daemon.json.tmp" 2>/dev/null; then
+  mv "$out/git-daemon.json.tmp" "$out/git-daemon.json"
+  echo 'git-daemon.json: captured' >> "$status"
+else
+  rm -f "$out/git-daemon.json.tmp"
+  echo 'git-daemon.json: unavailable' >> "$status"
+  failures=$((failures+1))
+fi
 echo "Sanitized pre-teardown diagnostics: $failures unavailable queries" | tee -a "$status"
 # Preserve partial evidence on an earlier failure. On a successful lab run,
 # missing diagnostics are themselves a failed gate. Teardown always follows.

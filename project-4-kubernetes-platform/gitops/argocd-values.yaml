@@ -1,0 +1,57 @@
+# Argo CD Core: only the reconciliation components required by this isolated lab.
+fullnameOverride: argocd
+createClusterRoles: false
+global:
+  image:
+    repository: quay.io/argoproj/argocd
+    tag: v3.6.7@sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910
+configs:
+  cm:
+    admin.enabled: false
+    timeout.reconciliation: 15s
+    timeout.reconciliation.jitter: 0s
+    resource.inclusions: |
+      - apiGroups: [""]
+        kinds: ["Pod", "Service", "ConfigMap", "Endpoints", "Event"]
+        clusters: ["https://kubernetes.default.svc"]
+      - apiGroups: ["apps"]
+        kinds: ["Deployment", "ReplicaSet"]
+        clusters: ["https://kubernetes.default.svc"]
+      - apiGroups: ["discovery.k8s.io"]
+        kinds: ["EndpointSlice"]
+        clusters: ["https://kubernetes.default.svc"]
+  params:
+    controller.status.processors: 4
+    controller.operation.processors: 2
+    controller.self.heal.timeout.seconds: 2
+controller:
+  replicas: 1
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "1", memory: 768Mi}
+repoServer:
+  replicas: 1
+  extraArgs:
+    - --revision-cache-expiration=10s
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "1", memory: 768Mi}
+redis:
+  image:
+    repository: docker.io/library/redis
+    tag: 8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {cpu: 250m, memory: 256Mi}
+redis-ha:
+  enabled: false
+server:
+  enabled: false
+dex:
+  enabled: false
+applicationSet:
+  replicas: 0
+notifications:
+  enabled: false
+commitServer:
+  enabled: false

@@ -7,8 +7,14 @@ exec > >(tee "$EVIDENCE/teardown.txt") 2>&1
 trap 'echo "Teardown failure at line $LINENO" >&2' ERR
 # Quiesce only workloads and node services in this run's private cluster.
 if [[ -f "$KUBECONFIG" ]] && [[ "$(kubectl config current-context 2>/dev/null)" == "kind-$CLUSTER_NAME" ]]; then
-  kubectl delete namespace rsvp-lab cilium-test-1 --ignore-not-found --wait=true --timeout=60s || echo "Workload cleanup did not complete; proceeding with node cleanup"
+  kubectl -n argocd scale statefulset argocd-application-controller --replicas=0 >/dev/null 2>&1 || true
+  kubectl delete namespace argocd rsvp-gitops rsvp-lab cilium-test-1 --ignore-not-found --wait=true --timeout=60s || echo "Workload cleanup did not complete; proceeding with node cleanup"
   kubectl -n kube-system delete daemonset cilium --ignore-not-found --wait=true --timeout=60s || echo "Cilium shutdown did not complete; proceeding with node cleanup"
+fi
+# Remove only the run-labelled private Git daemon before deleting kind.
+git_name="$CLUSTER_NAME-git"
+if [[ "$(docker inspect "$git_name" --format '{{index .Config.Labels "project4.git.cluster"}}' 2>/dev/null || true)" == "$CLUSTER_NAME" ]]; then
+  timeout 30s docker rm -f "$git_name" || echo "Git daemon removal failed; final check will catch it"
 fi
 mapfile -t nodes < <(docker ps -q --filter "label=io.x-k8s.kind.cluster=$CLUSTER_NAME")
 for node in "${nodes[@]}"; do
@@ -29,4 +35,7 @@ remaining="$(docker ps -aq --filter "label=io.x-k8s.kind.cluster=$CLUSTER_NAME")
 test -z "$remaining"
 rm -f -- "$KUBECONFIG"
 test ! -e "$KUBECONFIG"
+test -z "$(docker ps -aq --filter "label=project4.git.cluster=$CLUSTER_NAME")"
+test -z "$(docker ps -aq --filter "name=^/$git_name$")"
+echo "Verified: run-scoped Git daemon absent"
 echo "Verified: named kind cluster and all labelled node containers absent; temporary kubeconfig removed"
