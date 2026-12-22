@@ -9,6 +9,7 @@ chart="$project/charts/reservation"
 namespace=rsvp-lab
 kubectl create namespace "$namespace"
 kubectl label namespace "$namespace" pod-security.kubernetes.io/enforce=restricted
+kubectl apply -f "$project/network/$namespace.yaml"
 args=(--set-string "image=$APP_IMAGE" --set-string "version=$GITHUB_SHA" --set "uid=$APP_UID,gid=$APP_GID")
 helm lint "$chart" --kube-version 1.36.4 "${args[@]}"
 helm template reservation "$chart" --kube-version 1.36.4 -n "$namespace" "${args[@]}" > "$EVIDENCE/reservation-rendered.yaml"

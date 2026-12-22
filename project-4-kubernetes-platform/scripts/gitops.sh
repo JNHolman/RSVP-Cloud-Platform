@@ -26,6 +26,7 @@ test -s "$ev/rendered-images.txt"
 if grep -Ev '@sha256:[a-f0-9]{64}$' "$ev/rendered-images.txt"; then exit 1; fi
 diff -u <(sort -u "$ev/allowed-images.txt") "$ev/rendered-images.txt"
 kubectl apply -f "$project/gitops/scope.yaml"
+kubectl apply -f "$project/network/$namespace.yaml"
 # Install bootstrap components only. No workload chart is installed via kubectl/Helm in this namespace.
 helm install argocd "$chart" -n argocd -f "$project/gitops/argocd-values.yaml" --wait --timeout 6m
 kubectl -n argocd rollout status statefulset/argocd-application-controller --timeout=180s
@@ -37,7 +38,7 @@ sa=system:serviceaccount:argocd:argocd-application-controller
 {
   kubectl auth can-i create deployments.apps -n "$namespace" --as="$sa"
   kubectl auth can-i patch services -n "$namespace" --as="$sa"
-  for check in 'create deployments.apps default' 'get secrets rsvp-gitops' 'create clusterroles.rbac.authorization.k8s.io default'; do
+  for check in 'create deployments.apps default' 'get secrets rsvp-gitops' 'create clusterroles.rbac.authorization.k8s.io default' 'patch networkpolicies.networking.k8s.io rsvp-gitops'; do
     read -r verb resource ns <<< "$check"
     if kubectl auth can-i "$verb" "$resource" -n "$ns" --as="$sa"; then
       echo "Unexpected controller permission: $check"; exit 1

@@ -13,7 +13,8 @@ operator:
     useDigest: true
     genericDigest: sha256:f921e4fa5085f5b9f4d58778e41abe523c67ddc06903968c28554506fb37ad6c
 hubble:
-  enabled: false
+  enabled: true
+  # Embedded node-local observer; no additional relay/UI images or published ports.
   relay:
     enabled: false
   ui:
