@@ -7,6 +7,8 @@ global:
     tag: v3.6.7@sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910
 configs:
   cm:
+    # Skip cache discovery for resources denied by the scoped Kubernetes Role.
+    resource.respectRBAC: normal
     admin.enabled: false
     timeout.reconciliation: 15s
     timeout.reconciliation.jitter: 0s
