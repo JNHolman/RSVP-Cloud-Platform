@@ -1,11 +1,11 @@
 import hashlib
 import json
 import os
-import re
 import urllib.request
 from datetime import datetime, timezone
 
 import boto3
+from ai_boundary import extract_first_output_text, read_api_key, safe_error
 from incident_replay import process
 
 TABLE = os.environ["INCIDENT_TABLE"]
@@ -19,43 +19,8 @@ ddb = boto3.client("dynamodb")
 sns = boto3.client("sns")
 cw = boto3.client("cloudwatch")
 
-_REDACTION_PATTERNS = [
-    (re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"), "[REDACTED_AWS_ACCESS_KEY]"),
-    (re.compile(r"(?i)\b(authorization\s*[:=]\s*(?:bearer\s+)?)[^\s,;]+"), r"\1[REDACTED]"),
-    (re.compile(r"(?i)\b(password|passwd|secret|token|api[_-]?key)\s*[:=]\s*[^\s,;]+"), r"\1=[REDACTED]"),
-    (re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "[REDACTED_EMAIL]"),
-    (re.compile(r"(?<!\d)\d{12}(?!\d)"), "[REDACTED_ACCOUNT_ID]"),
-]
-
-
-def _redact(value):
-    if isinstance(value, list):
-        return [_redact(item) for item in value]
-    if isinstance(value, dict):
-        return {key: _redact(item) for key, item in value.items()}
-    if isinstance(value, str):
-        result = value
-        for pattern, replacement in _REDACTION_PATTERNS:
-            result = pattern.sub(replacement, result)
-        return result
-    return value
-
-
 def _key():
-    raw = secrets.get_secret_value(SecretId=SECRET_ARN)["SecretString"]
-    try:
-        obj = json.loads(raw)
-        return obj.get("api_key") or obj.get("OPENAI_API_KEY") or raw
-    except json.JSONDecodeError:
-        return raw
-
-
-def _text(payload):
-    for item in payload.get("output", []):
-        for part in item.get("content", []):
-            if part.get("type") == "output_text":
-                return part.get("text", "")
-    raise ValueError("missing output_text")
+    return read_api_key(secrets, SECRET_ARN)
 
 
 def _stable_identifier(value):
@@ -172,7 +137,7 @@ def _analyze(evidence):
         method="POST",
     )
     with urllib.request.urlopen(request, timeout=25) as response:
-        return _validate(json.loads(_text(json.loads(response.read().decode()))))
+        return _validate(json.loads(extract_first_output_text(json.loads(response.read().decode()))))
 
 
 def _fallback(evidence, error):
@@ -185,7 +150,7 @@ def _fallback(evidence, error):
         "recommended_checks": ["Review the full Security Hub finding and linked AWS resource evidence."],
         "evidence_used": ["Sanitized Security Hub finding metadata"],
         "confidence": "low",
-        "analysis_error": _redact(str(error))[:300],
+        "analysis_error": safe_error(error),
     }
 
 

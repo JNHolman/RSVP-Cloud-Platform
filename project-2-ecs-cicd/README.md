@@ -119,7 +119,7 @@ Before tearing down the delivery bootstrap in a shared account, verify which Ter
 
 The release record ties the serving Git revision to the image digest. The rollback exercise checked which version actually answered the health request after ECS restored the previous task definition.
 
-The outcome was a release process I could trace back to its source code, a private connection to the same RDS database used in Project 1, and two tested recovery paths. I took the questions about deployment permissions, security ownership and evidence into [Project 3 — Cloud Governance](../project-3-cloud-governance/README.md).
+The outcome was a release process I could trace back to its source code, a private connection to the same RDS database used in Project 1, and two tested recovery paths. I took the questions about deployment permissions, security ownership and evidence into [Project 3 — Cloud Governance](../project-3-cloud-governance/README.md). Later, I reused this container's application source in [Project 4 — Kubernetes Platform Engineering](../project-4-kubernetes-platform/README.md) to test reconciliation, workload networking, telemetry and recovery at the cluster layer.
 
 <details>
 <summary>Additional technical evidence</summary>

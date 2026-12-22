@@ -849,3 +849,99 @@ def test_closed_security_finding_without_analysis_stays_out_of_dashboard(monkeyp
             TableName=module.TABLE, Key={"finding_id": {"S": "replay#" + result["finding_id"]}}
         )
         assert not module.sns.calls
+
+
+def test_shared_ai_boundary_preserves_redaction_and_secret_formats():
+    from ai_boundary import read_api_key, redact_text
+
+    samples = {
+        "AKIA0123456789ABCDEF": "[REDACTED_AWS_ACCESS_KEY]",
+        "Authorization: Bearer sample": "Authorization: Bearer [REDACTED]",
+        "token=sample": "token=[REDACTED]",
+        "admin@example.com": "[REDACTED_EMAIL]",
+        "123456789012": "[REDACTED_ACCOUNT_ID]",
+        "ordinary diagnostic": "ordinary diagnostic",
+    }
+    for value, expected in samples.items():
+        assert redact_text(value) == expected
+
+    for raw in ("sample", '{"api_key":"sample"}', '{"OPENAI_API_KEY":"sample"}'):
+        def get_secret_value(*, SecretId):
+            assert SecretId == "test-secret"
+            return {"SecretString": raw}
+
+        client = types.SimpleNamespace(get_secret_value=get_secret_value)
+        assert read_api_key(client, "test-secret") == "sample"
+
+
+def test_shared_ai_text_extraction_keeps_first_output_and_rejects_absence():
+    import pytest
+    from ai_boundary import extract_first_output_text
+
+    payload = {"output": [{"content": [
+        {"type": "reasoning", "text": "ignore"},
+        {"type": "output_text", "text": "first"},
+        {"type": "output_text", "text": "second"},
+    ]}]}
+    assert extract_first_output_text(payload) == "first"
+    with pytest.raises(ValueError, match="missing output_text"):
+        extract_first_output_text({"output": []})
+
+
+def test_each_ai_lambda_archive_includes_shared_boundary():
+    for relative in (
+        "project-1-cloud-foundation/terraform/ai-logs.tf",
+        "project-3-cloud-governance/security-admin/ai-operations.tf",
+        "project-3-cloud-governance/finops-ai/main.tf",
+    ):
+        source = (ROOT / relative).read_text()
+        assert 'content  = file("${path.module}/../../shared/incident-runtime/ai_boundary.py")' in source
+        assert 'filename = "ai_boundary.py"' in source
+
+
+def test_redaction_covers_credential_serialization_and_truncated_logs():
+    from ai_boundary import redact_text
+
+    cases = {
+        '{"api_key":"synthetic-value","status":"ok"}': '{"api_key":"[REDACTED]","status":"ok"}',
+        'Authorization: "Bearer synthetic-value"': 'Authorization: "[REDACTED]"',
+        'password="synthetic value"': 'password="[REDACTED]"',
+        "password='synthetic value'": "password='[REDACTED]'",
+        'token="synthetic value': 'token="[REDACTED]"',
+        r'token="synthetic \" value" status=ok': 'token="[REDACTED]" status=ok',
+        'Authorization: Basic synthetic-value': 'Authorization: Basic [REDACTED]',
+        'Authorization: Digest username="synthetic-value"': 'Authorization: [REDACTED]',
+        '{"OPENAI_API_KEY": "synthetic-value"}': '{"OPENAI_API_KEY": "[REDACTED]"}',
+        '{"api_key":\n "synthetic-value"}': '{"api_key":\n "[REDACTED]"}',
+        'token=synthetic-value status=ok': 'token=[REDACTED] status=ok',
+        'x-admin-token=synthetic-value': 'x-admin-token=[REDACTED]',
+        'client_secret="synthetic value"': 'client_secret="[REDACTED]"',
+        'token=[REDACTED]': 'token=[REDACTED]',
+    }
+    for source, expected in cases.items():
+        assert redact_text(source) == expected
+        assert redact_text(expected) == expected
+
+
+def test_shared_ai_boundary_rejects_invalid_secret_shapes():
+    import pytest
+    from ai_boundary import read_api_key
+
+    for raw in ('{}', 'null', '42', '[]', '{"api_key":[]}', '{"api_key":" "}', '   ', '{invalid', '[invalid', '"invalid'):
+        client = types.SimpleNamespace(get_secret_value=lambda **_: {"SecretString": raw})
+        with pytest.raises(ValueError, match="nonempty string"):
+            read_api_key(client, "test-secret")
+    client = types.SimpleNamespace(get_secret_value=lambda **_: {"SecretString": '"sample"'})
+    assert read_api_key(client, "test-secret") == "sample"
+
+
+def test_fallback_errors_do_not_persist_unknown_credential_formats():
+    from ai_boundary import safe_error
+
+    error = RuntimeError("opaque synthetic sensitive detail without a recognized key")
+    assert safe_error(error) == "RuntimeError: [REDACTED]"
+    assert safe_error("opaque secret") == "UnknownError: [REDACTED]"
+    security = _security_module()._fallback({"severity": {"Label": "CRITICAL"}}, error)
+    assert security["analysis_error"] == "RuntimeError: [REDACTED]"
+    cost = _finops_module()._fallback({"top_services": []}, error)
+    assert cost["fallback_reason"] == "RuntimeError: [REDACTED]"

@@ -1,6 +1,9 @@
 name: Project 4 — isolated Kubernetes lab
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/project4-ci.yml', 'project-4-kubernetes-platform/**', 'project-2-ecs-cicd/app/**']
   push:
     branches: [project4-phase-6]
     paths: ['.github/workflows/project4-ci.yml', 'project-4-kubernetes-platform/**']
@@ -11,6 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   lab:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-26.04
     timeout-minutes: 50
     env:
@@ -35,10 +39,19 @@ jobs:
           test "$RUNNER_OS" = Linux
           test "$RUNNER_ARCH" = X64
           case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
-            push:refs/heads/project4-phase-6|workflow_dispatch:refs/heads/project4-phase-6|workflow_dispatch:refs/heads/main) ;;
+            push:refs/heads/project4-phase-6|workflow_dispatch:refs/heads/project4-phase-6|workflow_dispatch:refs/heads/main|pull_request:refs/pull/*/merge) ;;
             *) echo "Unsupported lab trigger or ref"; exit 1 ;;
           esac
           test -f project-2-ecs-cicd/app/Dockerfile
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            python3 - <<'PY'
+          import json, os
+          with open(os.environ["GITHUB_EVENT_PATH"]) as f:
+              event = json.load(f)
+          assert event["pull_request"]["head"]["repo"]["full_name"] == os.environ["GITHUB_REPOSITORY"]
+          assert event["pull_request"]["base"]["ref"] == "main"
+          PY
+          fi
           for key in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI; do
             if [[ -n "${!key:-}" ]]; then echo "Unexpected AWS credential configuration: $key"; exit 1; fi
           done

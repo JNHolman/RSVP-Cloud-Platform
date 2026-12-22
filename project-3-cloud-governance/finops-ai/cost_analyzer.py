@@ -1,10 +1,10 @@
 import json
 import os
-import re
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 
 import boto3
+from ai_boundary import extract_first_output_text, read_api_key, safe_error
 
 TABLE = os.environ["COST_TABLE"]
 SECRET_ARN = os.environ["OPENAI_SECRET_ARN"]
@@ -18,37 +18,8 @@ ddb = boto3.client("dynamodb")
 sns = boto3.client("sns")
 
 
-_REDACTION_PATTERNS = [
-    (re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"), "[REDACTED_AWS_ACCESS_KEY]"),
-    (re.compile(r"(?i)\b(authorization\s*[:=]\s*(?:bearer\s+)?)[^\s,;]+"), r"\1[REDACTED]"),
-    (re.compile(r"(?i)\b(password|passwd|secret|token|api[_-]?key)\s*[:=]\s*[^\s,;]+"), r"\1=[REDACTED]"),
-    (re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "[REDACTED_EMAIL]"),
-    (re.compile(r"(?<!\d)\d{12}(?!\d)"), "[REDACTED_ACCOUNT_ID]"),
-]
-
-
-def _redact_text(value):
-    text = str(value)
-    for pattern, replacement in _REDACTION_PATTERNS:
-        text = pattern.sub(replacement, text)
-    return text
-
-
 def _key():
-    raw = secrets.get_secret_value(SecretId=SECRET_ARN)["SecretString"]
-    try:
-        obj = json.loads(raw)
-        return obj.get("api_key") or obj.get("OPENAI_API_KEY") or raw
-    except json.JSONDecodeError:
-        return raw
-
-
-def _text(payload):
-    for item in payload.get("output", []):
-        for part in item.get("content", []):
-            if part.get("type") == "output_text":
-                return part.get("text", "")
-    raise ValueError("missing output_text")
+    return read_api_key(secrets, SECRET_ARN)
 
 
 def _cost():
@@ -125,7 +96,7 @@ def _analyze(data):
         method="POST",
     )
     with urllib.request.urlopen(request, timeout=25) as response:
-        out = json.loads(_text(json.loads(response.read().decode())))
+        out = json.loads(extract_first_output_text(json.loads(response.read().decode())))
     return _validate_analysis(out)
 
 
@@ -146,7 +117,7 @@ def _fallback(data, reason):
         "anomalies": [],
         "recommendations": recommendations,
         "confidence": "low",
-        "fallback_reason": _redact_text(reason)[:200],
+        "fallback_reason": safe_error(reason),
     }
 
 

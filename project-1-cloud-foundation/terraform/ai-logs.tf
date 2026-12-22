@@ -155,6 +155,10 @@ data "archive_file" "ai_lambda_zip" {
     content  = file("${path.module}/../../shared/incident-runtime/incident_replay.py")
     filename = "incident_replay.py"
   }
+  source {
+    content  = file("${path.module}/../../shared/incident-runtime/ai_boundary.py")
+    filename = "ai_boundary.py"
+  }
   output_path = "${path.module}/ai_log_summarizer.zip"
 }
 
