@@ -38,7 +38,7 @@ flowchart TB
 
 *The arrows represent account responsibilities and controlled access.*
 
-Terraform state, encryption keys and deployment roles have distinct owners. Organizational-unit placement determines guardrail coverage, and AWS Config aggregation uses records from enabled account recorders.
+Terraform state, encryption keys and deployment roles have distinct owners. A policy only protects accounts placed in the right organizational unit. Existing accounts need deliberate placement in the intended organizational units. AWS Config can only collect security configuration data from accounts that have recording enabled.
 
 ### How the guardrails are meant to work
 
